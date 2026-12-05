@@ -1,6 +1,5 @@
 "use client";
 
-import FileKindIcon, { kindTint } from "./FileKindIcon";
 import type { DriveProgress } from "@/lib/engine/types";
 
 export function isLiveIndex(drive: DriveProgress | null | undefined): drive is DriveProgress {
@@ -75,33 +74,21 @@ export function IndexRing({
   );
 }
 
-export function FolderWithProgress({
+export function DriveIndexRing({
   progress,
-  iconSize = 15,
-  ringSize = 22,
-  className,
+  size = 16,
 }: {
   progress: DriveProgress | null;
-  iconSize?: number;
-  ringSize?: number;
-  className?: string;
+  size?: number;
 }) {
-  const live = isLiveIndex(progress);
+  if (!isLiveIndex(progress)) return null;
   return (
-    <span
-      className={`relative inline-flex shrink-0 items-center justify-center ${className ?? ""}`}
-      style={{ width: ringSize, height: ringSize }}
-    >
-      <FileKindIcon kind="folder" size={iconSize} className={kindTint("folder")} />
-      {live ? (
-        <IndexRing
-          done={progress.done}
-          total={progress.total}
-          state={progress.state}
-          size={ringSize}
-          className="pointer-events-none absolute inset-0"
-        />
-      ) : null}
-    </span>
+    <IndexRing
+      done={progress.done}
+      total={progress.total}
+      state={progress.state}
+      size={size}
+      className="shrink-0"
+    />
   );
 }

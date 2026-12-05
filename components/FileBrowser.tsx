@@ -10,13 +10,14 @@ import {
   FolderUp,
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
+import FileKindIcon, { kindTint } from "./FileKindIcon";
 import FilePreview from "./FilePreview";
 import { LogoGlyph } from "./LogoMark";
 import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
 import OnboardingWizard from "./OnboardingWizard";
 import IndexProgress from "./IndexProgress";
-import { FolderWithProgress, driveProgressForPath } from "./IndexRing";
+import { DriveIndexRing, driveProgressForPath } from "./IndexRing";
 import { useI18n } from "./I18nProvider";
 import { indexClient } from "@/lib/index/client";
 import { useIndexStatus } from "@/lib/index/use-index";
@@ -210,12 +211,9 @@ export default function FileBrowser() {
                     : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
                 }`}
               >
-                <FolderWithProgress
-                  progress={driveProgressForPath(loc.path, index.drives)}
-                  iconSize={14}
-                  ringSize={24}
-                />
+                <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
                 <span className="min-w-0 flex-1 truncate">{t(LOCATION_KEYS[loc.id])}</span>
+                <DriveIndexRing progress={driveProgressForPath(loc.path, index.drives)} />
               </button>
             ))}
             <button
@@ -243,12 +241,9 @@ export default function FileBrowser() {
                       : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
                   }`}
                 >
-                  <FolderWithProgress
-                    progress={driveProgressForPath(recent.id, index.drives)}
-                    iconSize={14}
-                    ringSize={24}
-                  />
-                  <span className="truncate">{recent.name}</span>
+                  <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
+                  <span className="min-w-0 flex-1 truncate">{recent.name}</span>
+                  <DriveIndexRing progress={driveProgressForPath(recent.id, index.drives)} />
                 </button>
               ))}
               {index.drives
@@ -264,8 +259,9 @@ export default function FileBrowser() {
                         : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
                     }`}
                   >
-                    <FolderWithProgress progress={d} iconSize={14} ringSize={24} />
-                    <span className="truncate">{d.label}</span>
+                    <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
+                    <span className="min-w-0 flex-1 truncate">{d.label}</span>
+                    <DriveIndexRing progress={d} />
                   </button>
                 ))}
             </div>
@@ -465,11 +461,7 @@ function List({
             >
               <td className="flex items-center gap-2.5 px-4 py-2">
                 {entry.isDirectory ? (
-                  <FolderWithProgress
-                    progress={driveProgressForPath(entry.path, drives)}
-                    iconSize={16}
-                    ringSize={24}
-                  />
+                  <FileKindIcon kind="folder" size={16} className={kindTint("folder")} />
                 ) : (
                   <FilePreview
                     path={entry.path}
@@ -478,7 +470,10 @@ function List({
                     className="h-8 w-8 rounded object-cover"
                   />
                 )}
-                <span className="truncate">{entry.name}</span>
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                {entry.isDirectory ? (
+                  <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} />
+                ) : null}
               </td>
               <td className="px-4 py-2 text-zinc-500">{t(kindLabelKey(entry.kind))}</td>
               <td className="px-4 py-2 text-zinc-500">
@@ -516,11 +511,7 @@ function Grid({
           className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
         >
           {entry.isDirectory ? (
-            <FolderWithProgress
-              progress={driveProgressForPath(entry.path, drives)}
-              iconSize={32}
-              ringSize={48}
-            />
+            <FileKindIcon kind="folder" size={32} className={kindTint("folder")} />
           ) : (
             <FilePreview
               path={entry.path}
@@ -529,7 +520,12 @@ function Grid({
               className="h-16 w-16 rounded-lg object-cover"
             />
           )}
-          <span className="line-clamp-2 w-full text-[12px] leading-snug">{entry.name}</span>
+          <span className="flex w-full items-start justify-center gap-1">
+            <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
+            {entry.isDirectory ? (
+              <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} size={14} />
+            ) : null}
+          </span>
         </button>
       ))}
     </div>
