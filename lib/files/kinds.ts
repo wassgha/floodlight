@@ -1,0 +1,163 @@
+import type { FileKind } from "@/lib/index/types";
+
+const IMAGE = new Set([
+  "jpg",
+  "jpeg",
+  "png",
+  "gif",
+  "webp",
+  "heic",
+  "heif",
+  "avif",
+  "bmp",
+  "tif",
+  "tiff",
+  "svg",
+  "raw",
+  "cr2",
+  "nef",
+  "arw",
+  "dng",
+]);
+
+const VIDEO = new Set([
+  "mp4",
+  "mov",
+  "m4v",
+  "mkv",
+  "webm",
+  "avi",
+  "wmv",
+  "m2ts",
+  "mts",
+  "mpeg",
+  "mpg",
+]);
+
+const AUDIO = new Set([
+  "mp3",
+  "wav",
+  "m4a",
+  "aac",
+  "flac",
+  "ogg",
+  "opus",
+  "aiff",
+  "wma",
+]);
+
+const DOCUMENT = new Set([
+  "doc",
+  "docx",
+  "rtf",
+  "odt",
+  "txt",
+  "md",
+  "pages",
+  "xls",
+  "xlsx",
+  "csv",
+  "ppt",
+  "pptx",
+  "key",
+  "numbers",
+]);
+
+const CODE = new Set([
+  "js",
+  "ts",
+  "tsx",
+  "jsx",
+  "py",
+  "rb",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "swift",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "cs",
+  "php",
+  "sh",
+  "zsh",
+  "ps1",
+  "sql",
+  "html",
+  "css",
+  "scss",
+  "json",
+  "yml",
+  "yaml",
+  "toml",
+  "xml",
+  "ipynb",
+]);
+
+const ARCHIVE = new Set(["zip", "tar", "gz", "tgz", "rar", "7z", "bz2"]);
+
+export function kindFromExtension(
+  extension: string,
+  isDirectory: boolean
+): FileKind {
+  if (isDirectory) return "folder";
+  const ext = extension.replace(/^\./, "").toLowerCase();
+  if (!ext) return "other";
+  if (ext === "pdf") return "pdf";
+  if (IMAGE.has(ext)) return "image";
+  if (VIDEO.has(ext)) return "video";
+  if (AUDIO.has(ext)) return "audio";
+  if (DOCUMENT.has(ext)) return "doc";
+  if (CODE.has(ext)) return "code";
+  if (ARCHIVE.has(ext)) return "other";
+  return "other";
+}
+
+export function kindLabelKey(
+  kind: FileKind
+):
+  | "kind.folder"
+  | "kind.image"
+  | "kind.video"
+  | "kind.audio"
+  | "kind.pdf"
+  | "kind.document"
+  | "kind.code"
+  | "kind.archive"
+  | "kind.other" {
+  switch (kind) {
+    case "folder":
+      return "kind.folder";
+    case "image":
+    case "screenshot":
+      return "kind.image";
+    case "video":
+      return "kind.video";
+    case "audio":
+      return "kind.audio";
+    case "pdf":
+      return "kind.pdf";
+    case "doc":
+      return "kind.document";
+    case "code":
+      return "kind.code";
+    default:
+      return "kind.other";
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = value >= 10 || unit === 0 ? 0 : 1;
+  return `${value.toFixed(digits)} ${units[unit]}`;
+}

@@ -1,0 +1,37 @@
+import { rankMatches, scoreMatch } from "../lib/search/match";
+import { formatBytes, kindFromExtension, kindLabelKey } from "../lib/files/kinds";
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+assert(kindFromExtension("", true) === "folder", "folder");
+assert(kindFromExtension("png", false) === "image", "png");
+assert(kindFromExtension("PDF", false) === "pdf", "pdf case");
+assert(kindFromExtension("mp4", false) === "video", "video");
+assert(kindFromExtension("ts", false) === "code", "typescript");
+assert(kindFromExtension("wav", false) === "audio", "audio");
+assert(kindLabelKey("doc") === "kind.document", "doc label");
+assert(kindLabelKey("screenshot") === "kind.image", "screenshot label");
+assert(formatBytes(0) === "—", "empty size");
+assert(formatBytes(1536).includes("KB"), "kb");
+
+const files = [
+  { name: "sunset.png", path: "/Users/me/Pictures/sunset.png" },
+  { name: "invoice-2024.pdf", path: "/Users/me/Documents/invoice-2024.pdf" },
+  { name: "meeting.mp4", path: "/Users/me/Movies/meeting.mp4" },
+  { name: "notes.md", path: "/Users/me/Documents/notes.md" },
+];
+
+assert(scoreMatch(files[0], "sunset") > 0, "name hit");
+assert(scoreMatch(files[0], "zebra") === 0, "miss");
+assert(scoreMatch(files[1], "invoice") > scoreMatch(files[3], "invoice"), "better name match");
+
+const ranked = rankMatches(files, "doc");
+assert(ranked.length >= 1, "path token");
+assert(ranked.every((h) => h.score > 0), "positive scores");
+
+const empty = rankMatches(files, "   ");
+assert(empty.length === 0, "blank query");
+
+console.log("search tests passed");

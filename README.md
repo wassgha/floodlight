@@ -1,1 +1,86 @@
-# floodlight
+<p align="center">
+  <img src="./screenshots/logo.png" alt="Floodlight logo" width="96" /><br/>
+  Find files by what they look like — fully offline, on your device.
+</p>
+
+# floodlight.
+[![Join the Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/qJAhYFydat)
+[![Follow @wassgha on X](https://img.shields.io/badge/Follow%20@wassgha-000000?logo=x&logoColor=white)](https://x.com/wassgha)
+
+**A local-first file search and organization app.** Search using visual context, not just filenames. Desktop (macOS, Windows, Linux) plus a web app for browsing folders you pick.
+
+The first release is a **system-wide visual search overlay** — the same keyboard-first habit as Spotlight, with meaning instead of only metadata. A full file-manager replacement comes later.
+
+## Download
+
+See the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Run the web app — pick a folder, browse, and search names until the visual index ships.
+
+- 🔒 **Private by design** — no auth, no uploads; indexing and search stay on-device
+- 🔎 **Floating search** — `⌘⇧Space` / `Ctrl+Shift+Space` from anywhere in the desktop app
+- 📁 **File browser** — locations, recents, list/grid, open and reveal in the OS
+- 🧠 **Visual index (coming)** — EmbeddingGemma 2 locally for photos, PDFs, documents, audio, video, and opt-in code
+- 🖥️ **Desktop + web** — Electron shell with a Next.js renderer; same UI in the browser
+
+## Stack
+
+| Piece | Tech |
+| --- | --- |
+| App | [Next.js](https://nextjs.org) + React + TypeScript + Tailwind |
+| Desktop | [Electron](https://www.electronjs.org/) + [electron-builder](https://www.electron.build/) (auto-update from GitHub Releases) |
+| Search (now) | Name and path matching |
+| Search (next) | EmbeddingGemma 2 (local GGUF) + SQLite (vectors + FTS) |
+| State | zustand |
+
+## Development
+
+```bash
+npm install
+npm run dev            # Next.js web app (http://localhost:3000)
+npm run electron:dev   # Electron shell + Next.js dev server
+npm run build          # production web build
+npm run dist           # unsigned desktop installers into dist/
+npm run lint           # eslint
+npm test               # i18n + search unit tests
+```
+
+For desktop packaging, signing, and cutting releases, see
+[RELEASING.md](./RELEASING.md).
+
+## How it works
+
+1. **Browse** — the desktop app lists folders on disk. The web app uses the browser’s folder picker.
+2. **Search** — type a query. Today that matches names and paths. Next, a local embedding model scores pictures, pages, audio windows, and video frames by meaning.
+3. **Open** — results open in the OS (or seek a media player later). The overlay hides; the file manager can reveal the folder.
+
+Nothing about your files is uploaded. Crash reports and anonymous usage stats are opt-out in Settings.
+
+## Browser support
+
+A Chromium-based browser is recommended for the web app (folder access via the File System Access API). The desktop app bundles Chromium via Electron.
+
+## Telemetry
+
+By default, Floodlight reports anonymous usage stats and crash reports so we can
+tell how many people actually use it and what's breaking. You can turn both off in
+**Settings → Privacy → Help improve the app**. Crash reports go to Sentry and carry
+a stack trace, the app version, and the platform — never file paths or contents.
+
+## License
+
+Copyright (c) 2026 Wassim Gharbi and Floodlight contributors.
+
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+You may use, modify, and share Floodlight for noncommercial purposes only, and
+you must retain the required copyright notice. Commercial use (including
+reselling or redistributing the software for a fee) is not permitted under
+this license. Contact the author for commercial licensing.
+
+---
+
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-111?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Web%20·%20macOS%20·%20Windows%20·%20Linux-111?style=flat-square)](#download)
+[![Electron](https://img.shields.io/badge/Electron-42-111?style=flat-square&logo=electron&logoColor=9FEAF9)](https://www.electronjs.org/)
+[![Stars](https://img.shields.io/github/stars/wassgha/floodlight?style=flat-square&color=111)](https://github.com/wassgha/floodlight/stargazers)
+
+Built by [@wassgha](https://x.com/wassgha) — follow along on X for updates, or
+come say hi in the [Discord](https://discord.com/invite/qJAhYFydat).

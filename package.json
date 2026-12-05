@@ -1,0 +1,150 @@
+{
+  "name": "floodlight",
+  "version": "0.1.0",
+  "description": "Floodlight — local-first visual file search and organization.",
+  "private": true,
+  "author": {
+    "name": "Wassim Gharbi",
+    "email": "wassgha@gmail.com",
+    "url": "https://github.com/wassgha"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wassgha/floodlight.git"
+  },
+  "main": "./electron-dist/main.js",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test:i18n": "tsx tests/i18n-test.ts",
+    "test:search": "tsx tests/search-test.ts",
+    "test": "npm run test:i18n && npm run test:search",
+    "build:electron": "node scripts/build-electron.mjs",
+    "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit",
+    "electron:dev": "npm run build:electron && concurrently -k -n next,electron -c cyan,magenta \"next dev\" \"node scripts/electron-dev.mjs\"",
+    "export:web": "cross-env STATIC_EXPORT=1 next build",
+    "export:desktop": "cross-env STATIC_EXPORT=1 NEXT_PUBLIC_ELECTRON=1 next build",
+    "dist": "npm run export:desktop && npm run build:electron && electron-builder --config.npmRebuild=false",
+    "release": "npm run export:desktop && npm run build:electron && electron-builder --publish always --config.npmRebuild=false",
+    "cut:patch": "npm version patch -m \"Release v%s\" && git push --follow-tags",
+    "cut:minor": "npm version minor -m \"Release v%s\" && git push --follow-tags",
+    "cut:major": "npm version major -m \"Release v%s\" && git push --follow-tags",
+    "notes:preview": "tsx scripts/generate-release-notes.ts HEAD \"$(git tag --sort=-v:refname | head -1)\""
+  },
+  "dependencies": {
+    "@floating-ui/react": "^0.27.20",
+    "@next/third-parties": "^16.2.12",
+    "@sentry/electron": "^7.16.0",
+    "@sentry/react": "^10.69.0",
+    "@vercel/analytics": "^2.0.1",
+    "lucide-react": "^1.27.0",
+    "next": "16.2.12",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@ai-sdk/gateway": "^3.0.0",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "ai": "^6.0.193",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "dotenv": "^17.4.2",
+    "electron": "^42.3.0",
+    "electron-builder": "^26.16.1",
+    "electron-log": "^5.4.3",
+    "electron-updater": "^6.6.2",
+    "esbuild": "^0.28.1",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.12",
+    "tailwindcss": "^4",
+    "tsx": "^4.22.4",
+    "typescript": "^5"
+  },
+  "build": {
+    "appId": "io.floodlight.app",
+    "productName": "Floodlight",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "wassgha",
+        "repo": "floodlight"
+      }
+    ],
+    "files": [
+      "electron-dist/**/*",
+      "out/**/*",
+      "package.json",
+      "!electron-dist/**/*.map",
+      "!**/node_modules/**"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "artifactName": "${productName}-mac-${arch}.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": true,
+      "extendInfo": {
+        "NSDocumentsFolderUsageDescription": "Floodlight browses and searches files in folders you choose.",
+        "NSDownloadsFolderUsageDescription": "Floodlight browses and searches files in folders you choose.",
+        "NSDesktopFolderUsageDescription": "Floodlight browses and searches files in folders you choose.",
+        "LSUIElement": false
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64", "arm64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "en_US",
+        "zh_CN",
+        "zh_TW",
+        "ja_JP",
+        "ko_KR",
+        "es_ES",
+        "fr_FR",
+        "de_DE",
+        "pt_BR",
+        "it_IT"
+      ],
+      "multiLanguageInstaller": true,
+      "artifactName": "${productName}-Setup.${ext}"
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Utility;FileManager;Search",
+      "artifactName": "${productName}-linux.${ext}"
+    }
+  }
+}

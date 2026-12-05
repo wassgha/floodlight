@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+/* Class-based dark mode (user preference). Default is light. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html.search-overlay,
+html.search-overlay body {
+  background: transparent !important;
+}
+
+html {
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+::selection {
+  background: rgba(14, 165, 233, 0.18);
+}
+
+/*
+ * Electron (macOS): the shell hides the native title bar, so the page supplies
+ * the window's drag handle instead. Every interactive element inside a
+ * .app-drag region must opt out with .app-no-drag, or its clicks turn into
+ * window drags. No-ops in a normal browser tab.
+ */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d8 transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 4px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes logo-bar-slide {
+  0%,
+  100% {
+    transform: translateX(-40px);
+  }
+  50% {
+    transform: translateX(40px);
+  }
+}
+@keyframes logo-bar-slide-alt {
+  0%,
+  100% {
+    transform: translateX(40px);
+  }
+  50% {
+    transform: translateX(-40px);
+  }
+}
+.logo-bar {
+  animation: logo-bar-slide 1.5s ease-in-out infinite;
+}
+.logo-bar-alt {
+  animation-name: logo-bar-slide-alt;
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-bar {
+    animation: none;
+  }
+}
+
+.dark ::selection {
+  background: rgba(14, 165, 233, 0.32);
+}
+
+.dark .scrollbar-thin {
+  scrollbar-color: #52525b transparent;
+}
+.dark .scrollbar-thin::-webkit-scrollbar-thumb {
+  background: #52525b;
+}
