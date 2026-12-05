@@ -6,6 +6,7 @@ import { addDrive, listDrives, removeDrive, setDriveEnabled } from "../lib/engin
 import { MockEmbedder, mockEmbed } from "../lib/engine/embedder";
 import { decodeWav } from "../lib/engine/extract";
 import { Indexer } from "../lib/engine/indexer";
+import { listIndexedFolder } from "../lib/engine/list-path";
 import { hybridSearch, hintKind, isInvoiceLike } from "../lib/engine/search";
 import { createFileMapAdapter, createNodeAdapter } from "../lib/engine/fs-access";
 import { classifyKind, isMpegTs, isScreenshotName } from "../lib/files/kinds";
@@ -125,6 +126,23 @@ async function main() {
 
   const shot = await hybridSearch(db2, embedder, { query: "screenshot of the desk", limit: 5 });
   assert(shot.length >= 1, "screenshot hint returns something");
+
+  const docsPrefix = join(root, "docs");
+  const scoped = await hybridSearch(db2, embedder, {
+    query: "invoice",
+    limit: 10,
+    pathPrefix: docsPrefix,
+  });
+  assert(scoped.length >= 1, "scoped search hits");
+  assert(
+    scoped.every((h) => h.path.replace(/\\/g, "/").includes("/docs/")),
+    "path prefix keeps search in folder"
+  );
+  const kids = await listIndexedFolder(db2, root);
+  assert(
+    kids.some((e) => e.isDirectory && e.name === "docs"),
+    "indexed listing includes child folder"
+  );
 
   const qvec = mockEmbed("task: search result | query: invoice");
   assert(qvec.length === 768, "768-d");

@@ -67,6 +67,8 @@ export interface SearchOptions {
   kind?: FileKind | null;
   limit?: number;
   driveId?: number | null;
+  /** When set, only files at or under this folder path are returned. */
+  pathPrefix?: string | null;
 }
 
 export interface DriveProgress {
@@ -86,6 +88,8 @@ export interface ModelProgress {
   file: string | null;
   status: "idle" | "downloading" | "ready" | "error";
   error?: string;
+  /** True when EmbeddingGemma 2 is loaded (not the name-only fallback). */
+  visual?: boolean;
 }
 
 export interface IndexProgress {

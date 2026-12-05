@@ -179,6 +179,14 @@ export default function SettingsMenu() {
                 onClick={async () => {
                   const res = await getFileSource()?.pickFolder();
                   if (res?.ok) {
+                    if (res.files?.length) {
+                      const { rememberWebFolder } = await import("@/lib/files/web-folder");
+                      rememberWebFolder({
+                        path: res.path,
+                        name: res.name,
+                        files: res.files,
+                      });
+                    }
                     await indexClient.addDrive(res.path, {
                       label: res.name,
                       files: res.files,

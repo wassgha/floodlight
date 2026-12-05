@@ -101,6 +101,27 @@ async function walkHandle(path: string): Promise<DirectoryHandle | null> {
   return handle;
 }
 
+async function fileFromHandle(path: string): Promise<File | null> {
+  const { root, rest } = splitBrowserPath(path);
+  if (rest.length === 0) return null;
+  let dir = browserRoots.get(root);
+  if (!dir) return null;
+  const fileName = rest[rest.length - 1];
+  for (const part of rest.slice(0, -1)) {
+    try {
+      dir = await dir.getDirectoryHandle(part);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const handle = await dir.getFileHandle(fileName);
+    return await handle.getFile();
+  } catch {
+    return null;
+  }
+}
+
 async function listBrowser(dirPath: string): Promise<FsResult<{ entries: FileEntry[]; path: string }>> {
   const handle = await walkHandle(dirPath);
   if (!handle) {
@@ -109,6 +130,7 @@ async function listBrowser(dirPath: string): Promise<FsResult<{ entries: FileEnt
     if (remembered) return { ok: true, entries: remembered, path: dirPath };
     return { ok: false, code: "not-found" };
   }
+  const { rememberFile } = await import("./web-folder");
   const entries: FileEntry[] = [];
   try {
     for await (const [name, child] of handle.entries()) {
@@ -124,6 +146,7 @@ async function listBrowser(dirPath: string): Promise<FsResult<{ entries: FileEnt
           mtime = file.lastModified;
           const dot = name.lastIndexOf(".");
           extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+          rememberFile(browserPath(dirPath, name), file);
         } catch {
           // Skip unreadable files.
           continue;
@@ -167,29 +190,15 @@ function browserSource(): FileSource {
     },
     async open(filePath) {
       const { openRememberedFile } = await import("./web-folder");
-      if (openRememberedFile(filePath)) return { ok: true };
+      if (await openRememberedFile(filePath)) return { ok: true };
       return { ok: false, code: "unsupported" };
     },
     async reveal() {
       return { ok: false, code: "unsupported" };
     },
     async pickFolder() {
-      const picker = (
-        window as Window & {
-          showDirectoryPicker?: () => Promise<DirectoryHandle>;
-        }
-      ).showDirectoryPicker;
-      if (typeof picker === "function") {
-        try {
-          const handle = await picker();
-          const path = handle.name || "Folder";
-          browserRoots.set(path, handle);
-          return { ok: true, path, name: handle.name };
-        } catch (err) {
-          const name = err instanceof DOMException ? err.name : "";
-          if (name === "AbortError") return { ok: false, code: "cancelled" };
-        }
-      }
+      // Chrome's showDirectoryPicker refuses Desktop/Downloads/Documents
+      // ("contains system files"); webkitdirectory can open those folders.
       const { pickWebFolder, rememberWebFolder } = await import("./web-folder");
       const folder = await pickWebFolder();
       if (!folder) return { ok: false, code: "cancelled" };
@@ -199,10 +208,18 @@ function browserSource(): FileSource {
   };
 }
 
+let browser: FileSource | null = null;
+
 export function getFileSource(): FileSource | null {
   if (typeof window === "undefined") return null;
   if (window.floodlightDesktop?.fs) return desktopSource();
-  return browserSource();
+  if (!browser) {
+    browser = browserSource();
+    void import("./web-folder").then(({ setWebFileResolver }) => {
+      setWebFileResolver(fileFromHandle);
+    });
+  }
+  return browser;
 }
 
 export function canPickFolder(): boolean {

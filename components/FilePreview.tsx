@@ -1,7 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import FileKindIcon, { kindTint } from "./FileKindIcon";
-import { previewUrlFor } from "@/lib/files/web-folder";
+import { previewUrlFor, resolvePreviewUrl } from "@/lib/files/web-folder";
 import type { FileKind } from "@/lib/index/types";
 
 export default function FilePreview({
@@ -15,7 +16,23 @@ export default function FilePreview({
   size: number;
   className?: string;
 }) {
-  const url = previewUrlFor(path);
+  const syncUrl = previewUrlFor(path);
+  const [resolved, setResolved] = useState<{ path: string; url: string } | null>(null);
+
+  useEffect(() => {
+    const wantsMedia = kind === "image" || kind === "screenshot" || kind === "video";
+    if (!wantsMedia) return;
+    let cancelled = false;
+    void resolvePreviewUrl(path).then((next) => {
+      if (!cancelled && next) setResolved({ path, url: next });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, kind]);
+
+  const url = resolved?.path === path ? resolved.url : syncUrl;
+
   if (url && (kind === "image" || kind === "screenshot")) {
     return (
       // eslint-disable-next-line @next/next/no-img-element

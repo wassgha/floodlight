@@ -1,3 +1,4 @@
+import { indexedDbAvailable } from "../storage/idb-available";
 import { MODEL_DTYPE, MODEL_ID, VECTOR_DIMS } from "./constants";
 import type { ModelProgress } from "./types";
 
@@ -66,6 +67,7 @@ export class MockEmbedder implements Embedder {
       percent: 100,
       file: null,
       status: "ready",
+      visual: false,
     });
   }
   async embedQuery(text: string): Promise<Float32Array> {
@@ -135,6 +137,7 @@ export class GemmaEmbedder implements Embedder {
       return;
     }
     try {
+      await configureTransformersEnv();
       const { ModelManager } = await import("weightlift");
       const { transformersModel } = await import("weightlift/transformers");
       const { pipeline } = await import("@huggingface/transformers");
@@ -177,6 +180,7 @@ export class GemmaEmbedder implements Embedder {
                 ? "error"
                 : "downloading",
           error: rec.error ? String(rec.error) : undefined,
+          visual: rec.status === "ready",
         });
       });
       this.textModel = await models.load("gemma");
@@ -188,6 +192,7 @@ export class GemmaEmbedder implements Embedder {
         percent: 100,
         file: null,
         status: "ready",
+        visual: true,
       });
     } catch (err) {
       console.warn(
@@ -307,6 +312,26 @@ function flattenNums(value: unknown): number[] {
   if (typeof value === "number") return [value];
   if (Array.isArray(value)) return value.flatMap(flattenNums);
   return [];
+}
+
+async function configureTransformersEnv(): Promise<void> {
+  try {
+    const { env } = await import("@huggingface/transformers");
+    env.allowRemoteModels = true;
+    try {
+      env.allowLocalModels = false;
+    } catch {
+      // Older transformers.js builds omit this flag.
+    }
+    const cacheOk = await indexedDbAvailable();
+    try {
+      env.useBrowserCache = cacheOk;
+    } catch {
+      // Cache probe failed; continue without IndexedDB weights.
+    }
+  } catch {
+    // transformers.js env is optional until the pipeline import.
+  }
 }
 
 export function createEmbedder(): Embedder {

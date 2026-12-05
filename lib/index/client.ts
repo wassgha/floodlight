@@ -1,5 +1,6 @@
 "use client";
 
+import type { ListedEntry } from "@/lib/engine/list-path";
 import type { EngineEvent, EngineStatus, KindCounts, SearchHit } from "@/lib/engine/types";
 import type { DriveSpecial } from "@/lib/engine/types";
 import type { IndexBridge, IndexRequestType } from "./protocol";
@@ -140,8 +141,11 @@ export async function indexInvoke<T>(
 
 export const indexClient = {
   status: () => indexInvoke<EngineStatus>("status"),
-  search: (query: string, opts?: { kind?: string; limit?: number }) =>
-    indexInvoke<SearchHit[]>("search", { query, ...opts }),
+  search: (
+    query: string,
+    opts?: { kind?: string; limit?: number; pathPrefix?: string | null }
+  ) => indexInvoke<SearchHit[]>("search", { query, ...opts }),
+  listPath: (path: string) => indexInvoke<ListedEntry[]>("listPath", { path }),
   listDrives: () => indexInvoke("listDrives"),
   addDrive: (
     path: string,
