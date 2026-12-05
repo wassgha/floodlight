@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import { spawn } from "node:child_process";
 
 export type SpecialFolder =
   | "home"
@@ -59,16 +60,13 @@ function resolveUserPath(input: string): string | null {
   if (typeof input !== "string" || input.length === 0) return null;
   try {
     const resolved = resolve(input);
-    // Refuse to walk off the user's home for the skeleton. Indexing later can
-    // opt into additional roots the user picks explicitly.
     const home = homedir();
     const prefix = home.endsWith(sep) ? home : home + sep;
-    if (resolved !== home && !resolved.startsWith(prefix)) {
-      // Allow other roots the user picked via the folder dialog (absolute and
-      // existing). The dialog is the consent step.
-      if (!existsSync(resolved)) return null;
-    }
-    return resolved;
+    if (resolved === home || resolved.startsWith(prefix)) return resolved;
+    // Indexed drives may live outside $HOME (external disks, extra folders).
+    // Consent is the folder picker / drive wizard; require the path to exist.
+    if (existsSync(resolved)) return resolved;
+    return null;
   } catch {
     return null;
   }
@@ -177,4 +175,40 @@ export function registerFsIpc(): void {
     }
     return { ok: true, path: real, name: basename(real) };
   });
+
+  ipcMain.handle(
+    "fs:open-at",
+    async (_event, filePath: unknown, seconds: unknown): Promise<FsResult> => {
+      if (typeof filePath !== "string") return fail("failed", "Missing path.");
+      const resolved = resolveUserPath(filePath);
+      if (!resolved) return fail("denied");
+      const loc = typeof seconds === "number" && Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+      if (loc > 0 && tryOpenAtTime(resolved, loc)) return { ok: true };
+      const error = await shell.openPath(resolved);
+      if (error) return fail("failed", error);
+      return { ok: true };
+    }
+  );
+}
+
+function tryOpenAtTime(filePath: string, seconds: number): boolean {
+  const start = String(Math.floor(seconds));
+  const attempts: Array<[string, string[]]> = [
+    ["mpv", ["--start=" + start, filePath]],
+    ["vlc", ["--start-time=" + start, filePath]],
+    ["ffplay", ["-ss", start, "-autoexit", filePath]],
+  ];
+  if (process.platform === "darwin") {
+    attempts.unshift(["open", ["-a", "IINA", filePath]]);
+  }
+  for (const [cmd, args] of attempts) {
+    try {
+      const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+      child.unref();
+      return true;
+    } catch {
+      // Try the next player.
+    }
+  }
+  return false;
 }

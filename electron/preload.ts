@@ -61,4 +61,18 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
     };
   },
   fs,
+  index: {
+    invoke: (type: string, payload?: unknown) =>
+      ipcRenderer.invoke("index:invoke", type, payload),
+    onEvent: (callback: (event: unknown) => void) => {
+      ipcRenderer.send("index:subscribe");
+      const listener = (_event: IpcRendererEvent, value: unknown) => callback(value);
+      ipcRenderer.on("index:event", listener);
+      return () => {
+        ipcRenderer.off("index:event", listener);
+      };
+    },
+  },
+  openAt: (filePath: string, seconds: number): Promise<FsResult> =>
+    ipcRenderer.invoke("fs:open-at", filePath, seconds),
 });

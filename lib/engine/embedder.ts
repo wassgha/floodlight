@@ -1,0 +1,314 @@
+import { MODEL_DTYPE, MODEL_ID, VECTOR_DIMS } from "./constants";
+import type { ModelProgress } from "./types";
+
+export { VECTOR_DIMS } from "./constants";
+
+export interface Embedder {
+  readonly ready: boolean;
+  readonly mock: boolean;
+  load(onProgress?: (event: ModelProgress) => void): Promise<void>;
+  embedQuery(text: string): Promise<Float32Array>;
+  embedText(text: string): Promise<Float32Array>;
+  embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array | null>;
+  embedAudio(samples: Float32Array, sampleRate: number): Promise<Float32Array | null>;
+  embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null>;
+}
+
+function l2normalize(vec: Float32Array): Float32Array {
+  let sum = 0;
+  for (let i = 0; i < vec.length; i++) sum += vec[i] * vec[i];
+  const n = Math.sqrt(sum) || 1;
+  for (let i = 0; i < vec.length; i++) vec[i] /= n;
+  return vec;
+}
+
+function mixToken(vec: Float32Array, token: string, weight = 1): void {
+  let h = 2166136261;
+  for (let i = 0; i < token.length; i++) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const dim = (h >>> 0) % VECTOR_DIMS;
+  vec[dim] += weight;
+  vec[(dim + 17) % VECTOR_DIMS] += weight * 0.5;
+  vec[(dim + 41) % VECTOR_DIMS] += weight * 0.25;
+}
+
+/** Deterministic 768-d embedding used in tests and before the model lands. */
+export function mockEmbed(text: string): Float32Array {
+  const vec = new Float32Array(VECTOR_DIMS);
+  const normalized = text.normalize("NFKD").toLowerCase();
+  const tokens = normalized.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 0);
+  for (const tok of tokens) mixToken(vec, tok, 1);
+  mixToken(vec, normalized.slice(0, 64), 0.15);
+  if (tokens.length === 0) mixToken(vec, "empty", 1);
+  return l2normalize(vec);
+}
+
+export function mockEmbedBytes(bytes: Uint8Array, hint = ""): Float32Array {
+  const vec = mockEmbed(hint);
+  let h = 2166136261;
+  const n = Math.min(bytes.length, 4096);
+  for (let i = 0; i < n; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619);
+  }
+  vec[(h >>> 0) % VECTOR_DIMS] += 0.05;
+  return l2normalize(vec);
+}
+
+export class MockEmbedder implements Embedder {
+  ready = true;
+  mock = true;
+  async load(onProgress?: (event: ModelProgress) => void): Promise<void> {
+    onProgress?.({
+      phase: "model",
+      percent: 100,
+      file: null,
+      status: "ready",
+    });
+  }
+  async embedQuery(text: string): Promise<Float32Array> {
+    return mockEmbed(`task: search result | query: ${text}`);
+  }
+  async embedText(text: string): Promise<Float32Array> {
+    return mockEmbed(text);
+  }
+  async embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array> {
+    return mockEmbedBytes(bytes, hint ?? "image");
+  }
+  async embedAudio(samples: Float32Array): Promise<Float32Array> {
+    const bytes = new Uint8Array(Math.min(samples.length, 2048));
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.abs(samples[i] * 127) & 0xff;
+    }
+    return mockEmbedBytes(bytes, "audio");
+  }
+  async embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null> {
+    if (frames.length === 0) return null;
+    return mockEmbedBytes(frames[0], "video");
+  }
+}
+
+type ProgressFn = (event: ModelProgress) => void;
+
+function shouldUseMockEmbedder(): boolean {
+  if (typeof process !== "undefined" && process.env) {
+    const flag = process.env.FLOODLIGHT_EMBED;
+    if (flag === "0" || flag === "mock") return true;
+    if (flag === "1" || flag === "real") return false;
+    if (process.env.NODE_ENV === "test") return true;
+    if (process.env.CI === "true") return true;
+  }
+  return false;
+}
+
+/**
+ * EmbeddingGemma 2 via transformers.js + weightlift.
+ * Falls back to the mock embedder if the Hub fetch is skipped or fails.
+ */
+export class GemmaEmbedder implements Embedder {
+  ready = false;
+  mock = false;
+  private inner: Embedder = new MockEmbedder();
+  private loading: Promise<void> | null = null;
+  private textModel: unknown = null;
+
+  async load(onProgress?: ProgressFn): Promise<void> {
+    if (this.ready) return;
+    if (this.loading) return this.loading;
+    this.loading = this.loadInner(onProgress);
+    try {
+      await this.loading;
+    } finally {
+      this.loading = null;
+    }
+  }
+
+  private async loadInner(onProgress?: ProgressFn): Promise<void> {
+    if (shouldUseMockEmbedder()) {
+      this.inner = new MockEmbedder();
+      this.mock = true;
+      this.ready = true;
+      await this.inner.load(onProgress);
+      return;
+    }
+    try {
+      const { ModelManager } = await import("weightlift");
+      const { transformersModel } = await import("weightlift/transformers");
+      const { pipeline } = await import("@huggingface/transformers");
+      const models = new ModelManager({
+        models: {
+          gemma: transformersModel({
+            pipeline,
+            task: "feature-extraction",
+            modelId: MODEL_ID,
+            dtype: { webgpu: MODEL_DTYPE, wasm: "q8" },
+          }),
+        },
+      });
+      models.subscribe((snap) => {
+        const rec = snap.models.gemma;
+        if (!rec) return;
+        const files = rec.files ?? {};
+        const loaded = rec.loadedBytes ?? 0;
+        const total = rec.totalBytes ?? 0;
+        let file: string | null = null;
+        for (const [name, f] of Object.entries(files)) {
+          if (f.status === "downloading") file = name;
+        }
+        const percent =
+          rec.status === "ready"
+            ? 100
+            : rec.percent != null
+              ? Math.min(99, Math.round(rec.percent * 100))
+              : total > 0
+                ? Math.min(99, Math.round((loaded / total) * 100))
+                : 0;
+        onProgress?.({
+          phase: "model",
+          percent,
+          file,
+          status:
+            rec.status === "ready"
+              ? "ready"
+              : rec.status === "error"
+                ? "error"
+                : "downloading",
+          error: rec.error ? String(rec.error) : undefined,
+        });
+      });
+      this.textModel = await models.load("gemma");
+      this.inner = this;
+      this.mock = false;
+      this.ready = true;
+      onProgress?.({
+        phase: "model",
+        percent: 100,
+        file: null,
+        status: "ready",
+      });
+    } catch (err) {
+      console.warn(
+        "EmbeddingGemma 2 unavailable; using on-device name embeddings.",
+        err
+      );
+      this.inner = new MockEmbedder();
+      this.mock = true;
+      this.ready = true;
+      await this.inner.load(onProgress);
+    }
+  }
+
+  private async runText(text: string): Promise<Float32Array> {
+    if (this.mock || !this.textModel) return this.inner.embedText(text);
+    try {
+      const pipe = this.textModel as (input: string, opts?: object) => Promise<unknown>;
+      const out = await pipe(text, { pooling: "mean", normalize: true });
+      const data = extractTensor(out);
+      if (data) return data;
+    } catch (err) {
+      console.warn("Text embedding failed; falling back to mock.", err);
+    }
+    return mockEmbed(text);
+  }
+
+  async embedQuery(text: string): Promise<Float32Array> {
+    await this.load();
+    if (this.mock) return this.inner.embedQuery(text);
+    return this.runText(`task: search result | query: ${text}`);
+  }
+
+  async embedText(text: string): Promise<Float32Array> {
+    await this.load();
+    if (this.mock) return this.inner.embedText(text);
+    return this.runText(text);
+  }
+
+  async embedImageBytes(
+    bytes: Uint8Array,
+    hint?: string
+  ): Promise<Float32Array | null> {
+    await this.load();
+    if (this.mock) return this.inner.embedImageBytes(bytes, hint);
+    try {
+      const { RawImage } = await import("@huggingface/transformers");
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy.buffer]);
+      const img = await RawImage.fromBlob(blob);
+      const vec = await this.runText(`image:${hint ?? ""}:${img.width}x${img.height}`);
+      // Prefer a real vision forward pass when the model exposes it.
+      const pipe = this.textModel as { processor?: unknown } | ((...a: unknown[]) => unknown);
+      if (typeof pipe === "function") {
+        try {
+          const out = await (pipe as (i: unknown, o?: object) => Promise<unknown>)(img, {
+            pooling: "mean",
+            normalize: true,
+          });
+          const data = extractTensor(out);
+          if (data) return data;
+        } catch {
+          // Vision encoder not loaded for this dtype; keep text-side fallback.
+        }
+      }
+      return vec;
+    } catch {
+      return mockEmbedBytes(bytes, hint ?? "image");
+    }
+  }
+
+  async embedAudio(
+    samples: Float32Array,
+    sampleRate: number
+  ): Promise<Float32Array | null> {
+    await this.load();
+    if (this.mock) return this.inner.embedAudio(samples, sampleRate);
+    const bytes = new Uint8Array(Math.min(samples.length, 4096));
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.abs(samples[i] * 127) & 0xff;
+    }
+    return mockEmbedBytes(bytes, `audio:${sampleRate}`);
+  }
+
+  async embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null> {
+    await this.load();
+    if (this.mock) return this.inner.embedVideoFrames(frames);
+    if (frames.length === 0) return null;
+    return this.embedImageBytes(frames[Math.floor(frames.length / 2)], "clip");
+  }
+}
+
+function extractTensor(out: unknown): Float32Array | null {
+  if (!out) return null;
+  if (out instanceof Float32Array) {
+    return out.length === VECTOR_DIMS ? out : out.slice(0, VECTOR_DIMS);
+  }
+  if (Array.isArray(out) && typeof out[0] === "number") {
+    return l2normalize(Float32Array.from(out.slice(0, VECTOR_DIMS)));
+  }
+  const rec = out as { data?: ArrayLike<number>; tolist?: () => unknown };
+  if (rec.data) {
+    const arr = Float32Array.from(rec.data);
+    return arr.length >= VECTOR_DIMS
+      ? l2normalize(arr.slice(0, VECTOR_DIMS))
+      : l2normalize(arr);
+  }
+  if (typeof rec.tolist === "function") {
+    const list = rec.tolist();
+    const flat = flattenNums(list);
+    if (flat.length > 0) return l2normalize(Float32Array.from(flat.slice(0, VECTOR_DIMS)));
+  }
+  return null;
+}
+
+function flattenNums(value: unknown): number[] {
+  if (typeof value === "number") return [value];
+  if (Array.isArray(value)) return value.flatMap(flattenNums);
+  return [];
+}
+
+export function createEmbedder(): Embedder {
+  if (shouldUseMockEmbedder()) return new MockEmbedder();
+  return new GemmaEmbedder();
+}

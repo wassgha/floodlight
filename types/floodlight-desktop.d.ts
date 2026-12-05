@@ -33,6 +33,11 @@ export interface FloodlightDesktop {
   revealInMain: (path: string) => void;
   onSearchVisibility: (callback: (visible: boolean) => void) => () => void;
   fs?: FloodlightDesktopFs;
+  index?: {
+    invoke: (type: string, payload?: unknown) => Promise<unknown>;
+    onEvent: (callback: (event: unknown) => void) => () => void;
+  };
+  openAt?: (filePath: string, seconds: number) => Promise<FsResult>;
 }
 
 declare global {

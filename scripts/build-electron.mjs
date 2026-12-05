@@ -48,4 +48,25 @@ await build({
   format: "cjs",
 });
 
-console.log("[build-electron] wrote electron-dist/main.js + preload.js");
+await build({
+  ...shared,
+  entryPoints: ["electron/index-host.ts"],
+  outfile: "electron-dist/index-host.js",
+  format: "cjs",
+  // PGlite, transformers, and pdfjs load wasm/native assets from their
+  // own packages; keep them external so those paths still resolve.
+  external: [
+    "electron",
+    "@electric-sql/pglite",
+    "@electric-sql/pglite-pgvector",
+    "@huggingface/transformers",
+    "pdfjs-dist",
+    "pdfjs-dist/legacy/build/pdf.mjs",
+    "mammoth",
+    "weightlift",
+    "weightlift/transformers",
+    "@modelcontextprotocol/sdk",
+  ],
+});
+
+console.log("[build-electron] wrote electron-dist/main.js + preload.js + index-host.js");

@@ -14,6 +14,9 @@
     "url": "git+https://github.com/wassgha/floodlight.git"
   },
   "main": "./electron-dist/main.js",
+  "bin": {
+    "floodlight": "./cli/floodlight.mjs"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -21,7 +24,9 @@
     "lint": "eslint",
     "test:i18n": "tsx tests/i18n-test.ts",
     "test:search": "tsx tests/search-test.ts",
-    "test": "npm run test:i18n && npm run test:search",
+    "test:engine": "tsx tests/engine-test.ts",
+    "test:cli": "tsx tests/cli-test.ts",
+    "test": "npm run test:i18n && npm run test:search && npm run test:engine && npm run test:cli",
     "build:electron": "node scripts/build-electron.mjs",
     "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit",
     "electron:dev": "npm run build:electron && concurrently -k -n next,electron -c cyan,magenta \"next dev\" \"node scripts/electron-dev.mjs\"",
@@ -35,15 +40,22 @@
     "notes:preview": "tsx scripts/generate-release-notes.ts HEAD \"$(git tag --sort=-v:refname | head -1)\""
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.1",
     "@floating-ui/react": "^0.27.20",
+    "@huggingface/transformers": "^4.3.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@next/third-parties": "^16.2.12",
     "@sentry/electron": "^7.16.0",
     "@sentry/react": "^10.69.0",
     "@vercel/analytics": "^2.0.1",
     "lucide-react": "^1.27.0",
+    "mammoth": "^1.13.1",
     "next": "16.2.12",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "weightlift": "^0.2.1",
     "zustand": "^5.0.14"
   },
   "devDependencies": {
@@ -93,11 +105,17 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         },
         {
           "target": "zip",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "category": "public.app-category.utilities",
@@ -118,7 +136,10 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ]
     },
@@ -142,7 +163,10 @@
       "artifactName": "${productName}-Setup.${ext}"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "Utility;FileManager;Search",
       "artifactName": "${productName}-linux.${ext}"
     }

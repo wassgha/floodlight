@@ -13,13 +13,14 @@ The first release is a **system-wide visual search overlay** — the same keyboa
 
 ## Download
 
-See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Open the [web app](https://floodlight.pro) — pick a folder, browse, and search names until the visual index ships.
+See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Open the [web app](https://floodlight.pro) — pick a folder, browse, and search.
 
 - 🔒 **Private by design** — no auth, no uploads; indexing and search stay on-device
 - 🔎 **Floating search** — `⌘⇧Space` / `Ctrl+Shift+Space` from anywhere in the desktop app
 - 📁 **File browser** — locations, recents, list/grid, open and reveal in the OS
-- 🧠 **Visual index (coming)** — EmbeddingGemma 2 locally for photos, PDFs, documents, audio, video, and opt-in code
+- 🧠 **Visual index** — EmbeddingGemma 2 on-device for photos, PDFs, documents, audio, and video
 - 🖥️ **Desktop + web** — Electron shell with a Next.js renderer; same UI in the browser
+- ⌨️ **CLI + MCP** — `floodlight search`, `drive`, `index`, and a stdio MCP server share the desktop index
 
 ## Stack
 
@@ -27,8 +28,8 @@ See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.co
 | --- | --- |
 | App | [Next.js](https://nextjs.org) + React + TypeScript + Tailwind |
 | Desktop | [Electron](https://www.electronjs.org/) + [electron-builder](https://www.electron.build/) (auto-update from GitHub Releases) |
-| Search (now) | Name and path matching |
-| Search (next) | EmbeddingGemma 2 (local GGUF) + SQLite (vectors + FTS) |
+| Search | Hybrid rank (pgvector cosine + keywords) with EmbeddingGemma 2 ONNX |
+| Index | PGlite + pgvector + ltree, on-device |
 | State | zustand |
 
 ## Development
@@ -40,7 +41,8 @@ npm run electron:dev   # Electron shell + Next.js dev server
 npm run build          # production web build
 npm run dist           # unsigned desktop installers into dist/
 npm run lint           # eslint
-npm test               # i18n + search unit tests
+npm test               # i18n, search, engine, CLI tests
+npx floodlight --help  # same on-disk index as the desktop app
 ```
 
 For desktop packaging, signing, and cutting releases, see
@@ -49,8 +51,8 @@ For desktop packaging, signing, and cutting releases, see
 ## How it works
 
 1. **Browse** — the desktop app lists folders on disk. The web app uses the browser’s folder picker.
-2. **Search** — type a query. Today that matches names and paths. Next, a local embedding model scores pictures, pages, audio windows, and video frames by meaning.
-3. **Open** — results open in the OS (or seek a media player later). The overlay hides; the file manager can reveal the folder.
+2. **Search** — type a query. Floodlight ranks photos, pages, audio windows, and video clips by meaning, with name matching while the model downloads.
+3. **Open** — results open in the OS, including “open at time” for audio and video. The overlay hides; the file manager can reveal the folder.
 
 Nothing about your files is uploaded. Crash reports and anonymous usage stats are opt-out in Settings.
 

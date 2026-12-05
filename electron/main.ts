@@ -16,6 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { registerFsIpc } from "./fs";
+import { registerIndexIpc } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -400,6 +401,7 @@ if (!gotLock) {
   });
 
   registerFsIpc();
+  registerIndexIpc();
 
   app.on("before-quit", () => {
     quitting = true;

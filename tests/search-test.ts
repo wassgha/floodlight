@@ -1,5 +1,7 @@
 import { rankMatches, scoreMatch } from "../lib/search/match";
-import { formatBytes, kindFromExtension, kindLabelKey } from "../lib/files/kinds";
+import { formatTime } from "../lib/search/format";
+import { formatBytes, kindFromExtension, kindLabelKey, classifyKind } from "../lib/files/kinds";
+import { hintKind, isInvoiceLike } from "../lib/engine/search";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -12,7 +14,11 @@ assert(kindFromExtension("mp4", false) === "video", "video");
 assert(kindFromExtension("ts", false) === "code", "typescript");
 assert(kindFromExtension("wav", false) === "audio", "audio");
 assert(kindLabelKey("doc") === "kind.document", "doc label");
-assert(kindLabelKey("screenshot") === "kind.image", "screenshot label");
+assert(kindLabelKey("screenshot") === "kind.screenshot", "screenshot label");
+assert(classifyKind("Screen Shot 2024.png", "png", false) === "screenshot", "screenshot kind");
+assert(hintKind("in a video") === "video", "video hint");
+assert(isInvoiceLike("invoice 88"), "invoice-like query");
+assert(formatTime(63) === "1:03", "time format");
 assert(formatBytes(0) === "—", "empty size");
 assert(formatBytes(1536).includes("KB"), "kb");
 

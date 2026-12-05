@@ -14,7 +14,12 @@ import FileKindIcon, { kindTint } from "./FileKindIcon";
 import { LogoGlyph } from "./LogoMark";
 import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
+import OnboardingWizard from "./OnboardingWizard";
+import IndexProgress from "./IndexProgress";
 import { useI18n } from "./I18nProvider";
+import { indexClient } from "@/lib/index/client";
+import { getFileSource } from "@/lib/files/source";
+import type { SearchHit } from "@/lib/engine/types";
 import { useWindowChrome } from "@/hooks/useWindowChrome";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { formatRelativeTime, type Translate } from "@/lib/i18n";
@@ -44,9 +49,13 @@ export default function FileBrowser() {
   const store = useAppStore();
   const pickerOk = canPickFolder();
   const [inlineQuery, setInlineQuery] = useState("");
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
     void store.boot();
+    void indexClient.needsOnboarding().then((needed) => {
+      if (needed) setShowOnboarding(true);
+    }).catch(() => undefined);
     const desktop = window.floodlightDesktop;
     if (!desktop) return;
     window.floodlightOpenFolderPicker = () => {
@@ -95,6 +104,26 @@ export default function FileBrowser() {
   }, [inlineQuery, store.entries]);
 
   const crumbs = store.path ? crumbParts(store.path) : [];
+
+  async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
+    if (loc != null && window.floodlightDesktop?.openAt) {
+      await window.floodlightDesktop.openAt(hit.path, loc);
+      return;
+    }
+    if ("isDirectory" in hit) {
+      await store.openEntry(hit);
+      return;
+    }
+    await getFileSource()?.open(hit.path);
+  }
+
+  async function revealHit(hit: SearchHit | FileEntry) {
+    if ("isDirectory" in hit) {
+      await store.revealEntry(hit);
+      return;
+    }
+    await getFileSource()?.reveal(hit.path);
+  }
 
   return (
     <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
@@ -200,12 +229,7 @@ export default function FileBrowser() {
               ))}
             </div>
           ) : null}
-          <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800">
-            <p className="text-[11px] font-medium text-zinc-500">{t("index.title")}</p>
-            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-              {t("index.soon")}
-            </p>
-          </div>
+          <IndexProgress />
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
@@ -253,7 +277,9 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {!store.path ? (
+          {showOnboarding ? (
+            <OnboardingWizard onDone={() => setShowOnboarding(false)} />
+          ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
               onPick={() => void store.pickFolder()}
@@ -304,13 +330,13 @@ export default function FileBrowser() {
               autoFocus
               overlay
               onEscape={() => store.setSearchOpen(false)}
-              onOpen={(entry) => {
+              onOpen={(hit, loc) => {
                 store.setSearchOpen(false);
-                void store.openEntry(entry);
+                void openHit(hit, loc);
               }}
-              onReveal={(entry) => {
+              onReveal={(hit) => {
                 store.setSearchOpen(false);
-                void store.revealEntry(entry);
+                void revealHit(hit);
               }}
             />
           </div>

@@ -1,0 +1,144 @@
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { openEngineDb } from "../lib/engine/db";
+import { addDrive, listDrives, removeDrive, setDriveEnabled } from "../lib/engine/drives";
+import { MockEmbedder, mockEmbed } from "../lib/engine/embedder";
+import { decodeWav } from "../lib/engine/extract";
+import { Indexer } from "../lib/engine/indexer";
+import { hybridSearch, hintKind, isInvoiceLike } from "../lib/engine/search";
+import { createNodeAdapter } from "../lib/engine/fs-access";
+import { classifyKind, isMpegTs, isScreenshotName } from "../lib/files/kinds";
+
+process.env.FLOODLIGHT_EMBED = "0";
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+function makeWav(seconds = 0.4, rate = 16000): Uint8Array {
+  const samples = Math.floor(seconds * rate);
+  const dataSize = samples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < samples; i++) {
+    const s = Math.sin((2 * Math.PI * 440 * i) / rate);
+    buf.writeInt16LE(Math.round(s * 16000), 44 + i * 2);
+  }
+  return new Uint8Array(buf);
+}
+
+function makePdf(text: string): Buffer {
+  const stream = `BT /F1 12 Tf 20 100 Td (${text}) Tj ET`;
+  const body = `%PDF-1.1
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length ${stream.length} >> stream
+${stream}
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+trailer << /Root 1 0 R >>
+%%EOF
+`;
+  return Buffer.from(body);
+}
+
+function png1x1(): Buffer {
+  return Buffer.from(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+    "hex"
+  );
+}
+
+assert(isScreenshotName("Screenshot 2024-01-01.png"), "screenshot name");
+assert(classifyKind("Screenshot.png", "png", false) === "screenshot", "classify screenshot");
+assert(classifyKind("notes.ts", "ts", false) === "code", "ts is code");
+const tsPacket = new Uint8Array(188 * 3);
+tsPacket[0] = 0x47;
+tsPacket[188] = 0x47;
+tsPacket[376] = 0x47;
+assert(isMpegTs(tsPacket), "mpeg-ts sniff");
+assert(classifyKind("capture.ts", "ts", false, tsPacket) === "video", "ts sniff video");
+
+const wav = decodeWav(makeWav());
+assert(wav && wav.samples.length > 100, "wav decode");
+assert(wav!.sampleRate === 16000, "wav rate");
+
+assert(hintKind("in a video of the cat") === "video", "kind hint");
+assert(isInvoiceLike("invoice 2024"), "invoice-like");
+
+async function main() {
+  const db = await openEngineDb({ mode: "memory" });
+  const a = await addDrive(db, "/tmp/photos", { label: "Photos", special: "pictures" });
+  assert(a.id > 0, "drive id");
+  assert(a.tree.startsWith("d."), "drive tree");
+  const listed = await listDrives(db);
+  assert(listed.length === 1, "one drive");
+  await setDriveEnabled(db, a.id, false);
+  assert((await listDrives(db))[0].enabled === false, "disabled");
+  await setDriveEnabled(db, a.id, true);
+  assert(await removeDrive(db, a.id), "removed");
+  assert((await listDrives(db)).length === 0, "empty drives");
+
+  const root = join(tmpdir(), `floodlight-engine-${Date.now()}`);
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(join(root, "docs", "invoice-2024.txt"), "Invoice 2024 total due 1200");
+  writeFileSync(join(root, "sunset.png"), png1x1());
+  writeFileSync(join(root, "Screenshot 1.png"), png1x1());
+  writeFileSync(join(root, "docs", "invoice.pdf"), makePdf("Invoice 12345"));
+  writeFileSync(join(root, "tone.wav"), makeWav());
+
+  const db2 = await openEngineDb({ mode: "memory" });
+  const drive = await addDrive(db2, root, { label: "Test" });
+  const adapter = await createNodeAdapter();
+  const embedder = new MockEmbedder();
+  const indexer = new Indexer(db2, { adapter, embedder });
+  await indexer.run(drive.id);
+
+  const files = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM files");
+  assert(Number(files.rows[0].n) >= 4, `indexed files, got ${files.rows[0].n}`);
+  const segs = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM segments");
+  assert(Number(segs.rows[0].n) >= 4, "segments exist");
+
+  const invoiceHits = await hybridSearch(db2, embedder, { query: "invoice 2024", limit: 10 });
+  assert(invoiceHits.length >= 1, "invoice search");
+  assert(
+    invoiceHits.some((h) => /invoice/i.test(h.name) || /invoice/i.test(h.path)),
+    "invoice in results"
+  );
+
+  const sunset = await hybridSearch(db2, embedder, { query: "sunset", limit: 5 });
+  assert(sunset.some((h) => h.name.includes("sunset")), "name fallback/embed sunset");
+
+  const shot = await hybridSearch(db2, embedder, { query: "screenshot of the desk", limit: 5 });
+  assert(shot.length >= 1, "screenshot hint returns something");
+
+  const qvec = mockEmbed("task: search result | query: invoice");
+  assert(qvec.length === 768, "768-d");
+  let n = 0;
+  for (let i = 0; i < qvec.length; i++) n += qvec[i] * qvec[i];
+  assert(Math.abs(n - 1) < 0.02, "l2 normalized");
+
+  rmSync(root, { recursive: true, force: true });
+  await db.close();
+  await db2.close();
+  console.log("engine tests passed");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
