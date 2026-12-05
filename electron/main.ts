@@ -1,0 +1,448 @@
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  protocol,
+  screen,
+  shell,
+  net,
+  session,
+  type WebContents,
+} from "electron";
+import { join, normalize, extname } from "node:path";
+import { pathToFileURL } from "node:url";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
+import { initAutoUpdater } from "./updater";
+import { registerFsIpc } from "./fs";
+import {
+  buildAppMenu,
+  setRecentFolders,
+  type MenuCommand,
+  type RecentFolder,
+} from "./menu";
+import {
+  isDesktopLocale,
+  resolveDesktopLocale,
+  setDesktopLocale,
+} from "./locale";
+
+const isDev = !app.isPackaged;
+const DEV_SERVER_URL = process.env.ELECTRON_START_URL ?? "http://localhost:3000";
+const isMac = process.platform === "darwin";
+
+/** Resting size of the file-manager window. */
+const MAIN_SIZE = { width: 1180, height: 760 };
+const MIN_SIZE = { width: 720, height: 480 };
+
+/** Spotlight-style overlay. Frameless; the page draws the panel. */
+const SEARCH_SIZE = { width: 720, height: 560 };
+
+/** Height of the in-page drag strip (`h-12`), used to centre the traffic lights. */
+const TITLE_BAR_HEIGHT = 48;
+const TRAFFIC_LIGHT_HEIGHT = 12;
+
+const SEARCH_SHORTCUT = "CommandOrControl+Shift+Space";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+initMainSentry();
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "app",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+function staticRoot(): string {
+  return join(__dirname, "..", "out");
+}
+
+function resolveStaticPath(urlPath: string): string | null {
+  const root = staticRoot();
+  let pathname = decodeURIComponent(urlPath);
+  if (pathname === "/" || pathname === "") pathname = "/index.html";
+  const rel = normalize(pathname.replace(/^\/+/, ""));
+  if (rel.startsWith("..")) return null;
+  let filePath = join(root, rel);
+  if (existsSync(filePath) && statSync(filePath).isDirectory()) {
+    filePath = join(filePath, "index.html");
+  }
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) return null;
+  return filePath;
+}
+
+function registerAppProtocol(): void {
+  protocol.handle("app", async (request) => {
+    const { pathname } = new URL(request.url);
+    const filePath = resolveStaticPath(pathname);
+    if (!filePath) {
+      return new Response("Not found", { status: 404, statusText: "Not Found" });
+    }
+    const fileUrl = pathToFileURL(filePath).toString();
+    const response = await net.fetch(fileUrl);
+    const headers = new Headers(response.headers);
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    headers.set("Cache-Control", "no-store");
+    const type = MIME[extname(filePath).toLowerCase()];
+    if (type) headers.set("Content-Type", type);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
+}
+
+async function clearCachesIfUpdated(): Promise<void> {
+  const markerPath = join(app.getPath("userData"), "cache-version");
+  const version = app.getVersion();
+  let previous = "";
+  try {
+    previous = readFileSync(markerPath, "utf8").trim();
+  } catch {
+    // First launch.
+  }
+  if (previous === version) return;
+  try {
+    await session.defaultSession.clearCache();
+    const ses = session.defaultSession as Electron.Session & {
+      clearCodeCaches?: (options: Record<string, never>) => Promise<void>;
+    };
+    if (typeof ses.clearCodeCaches === "function") {
+      await ses.clearCodeCaches({});
+    }
+  } catch (err) {
+    console.warn("Failed to clear session caches after update.", err);
+  }
+  try {
+    writeFileSync(markerPath, version, "utf8");
+  } catch (err) {
+    console.warn("Failed to write cache-version marker.", err);
+  }
+}
+
+const readyRenderers = new WeakSet<WebContents>();
+const pendingCommands = new WeakMap<WebContents, MenuCommand[]>();
+
+let mainWindow: BrowserWindow | null = null;
+let searchWindow: BrowserWindow | null = null;
+
+function loadRenderer(win: BrowserWindow, path: string): void {
+  if (isDev) {
+    const url = new URL(path, DEV_SERVER_URL);
+    void win.loadURL(url.toString());
+    return;
+  }
+  const appPath = path === "/" ? "/" : path.endsWith("/") ? path : `${path}/`;
+  void win.loadURL(`app://localhost${appPath}`);
+}
+
+function attachNavigationGuards(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http:") || url.startsWith("https:")) {
+      void shell.openExternal(url);
+      return { action: "deny" };
+    }
+    return { action: "allow" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    const isApp = url.startsWith("app://");
+    const isDevServer = isDev && url.startsWith(DEV_SERVER_URL);
+    if (!isApp && !isDevServer) {
+      event.preventDefault();
+      if (url.startsWith("http:") || url.startsWith("https:")) {
+        void shell.openExternal(url);
+      }
+    }
+  });
+}
+
+function deliverMenuCommand(contents: WebContents, command: MenuCommand): void {
+  if (command.type === "open-folder") {
+    void contents
+      .executeJavaScript("window.floodlightOpenFolderPicker?.()", true)
+      .catch((err: unknown) => console.error("Failed to open the folder picker.", err));
+    return;
+  }
+  contents.send("menu:command", command);
+}
+
+function flushPendingCommands(contents: WebContents): void {
+  const queued = pendingCommands.get(contents);
+  pendingCommands.delete(contents);
+  for (const command of queued ?? []) deliverMenuCommand(contents, command);
+}
+
+function dispatchMenuCommand(command: MenuCommand): void {
+  if (command.type === "toggle-search") {
+    toggleSearchWindow();
+    return;
+  }
+  const win = mainWindow ?? createMainWindow();
+  win.show();
+  win.focus();
+  const contents = win.webContents;
+  if (readyRenderers.has(contents)) {
+    deliverMenuCommand(contents, command);
+    return;
+  }
+  const queued = pendingCommands.get(contents) ?? [];
+  queued.push(command);
+  pendingCommands.set(contents, queued);
+}
+
+function createMainWindow(): BrowserWindow {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+
+  const win = new BrowserWindow({
+    ...MAIN_SIZE,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
+    backgroundColor: "#fafafa",
+    title: "Floodlight",
+    show: false,
+    ...(isMac
+      ? {
+          titleBarStyle: "hidden" as const,
+          trafficLightPosition: {
+            x: 16,
+            y: Math.round((TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2),
+          },
+        }
+      : {}),
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  mainWindow = win;
+
+  win.once("ready-to-show", () => win.show());
+  win.webContents.on("did-start-navigation", (event) => {
+    if (event.isSameDocument) return;
+    readyRenderers.delete(win.webContents);
+    pendingCommands.delete(win.webContents);
+  });
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+    if (process.platform !== "darwin" && !quitting) {
+      app.quit();
+    }
+  });
+
+  const emitFullScreen = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send("window:full-screen-changed", win.isFullScreen());
+    }
+  };
+  win.on("enter-full-screen", emitFullScreen);
+  win.on("leave-full-screen", emitFullScreen);
+
+  attachNavigationGuards(win);
+  loadRenderer(win, "/");
+  return win;
+}
+
+function positionSearchWindow(win: BrowserWindow): void {
+  const cursor = screen.getCursorScreenPoint();
+  const { workArea } = screen.getDisplayNearestPoint(cursor);
+  const width = Math.min(SEARCH_SIZE.width, workArea.width - 48);
+  const height = Math.min(SEARCH_SIZE.height, workArea.height - 48);
+  win.setBounds({
+    width,
+    height,
+    x: Math.round(workArea.x + (workArea.width - width) / 2),
+    y: Math.round(workArea.y + workArea.height * 0.18),
+  });
+}
+
+function createSearchWindow(): BrowserWindow {
+  if (searchWindow && !searchWindow.isDestroyed()) return searchWindow;
+
+  const win = new BrowserWindow({
+    ...SEARCH_SIZE,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    title: "Floodlight Search",
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  searchWindow = win;
+  positionSearchWindow(win);
+
+  win.on("blur", () => {
+    if (!win.isDestroyed() && win.isVisible()) hideSearchWindow();
+  });
+  win.on("closed", () => {
+    if (searchWindow === win) searchWindow = null;
+  });
+
+  attachNavigationGuards(win);
+  loadRenderer(win, "/search");
+  return win;
+}
+
+function hideSearchWindow(): void {
+  if (!searchWindow || searchWindow.isDestroyed()) return;
+  searchWindow.hide();
+  searchWindow.webContents.send("search:visibility", false);
+}
+
+function showSearchWindow(): void {
+  const win = createSearchWindow();
+  positionSearchWindow(win);
+  win.show();
+  win.focus();
+  win.webContents.send("search:visibility", true);
+}
+
+function toggleSearchWindow(): void {
+  const win = searchWindow;
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    hideSearchWindow();
+    return;
+  }
+  showSearchWindow();
+}
+
+let quitting = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    showSearchWindow();
+  });
+
+  ipcMain.handle(
+    "window:is-full-screen",
+    (event) => BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
+  );
+  ipcMain.on("telemetry:set-enabled", (_event, value: unknown) => {
+    setMainTelemetryEnabled(value === true);
+  });
+  ipcMain.on("ui:set-locale", (_event, value: unknown) => {
+    if (!isDesktopLocale(value)) return;
+    setDesktopLocale(value);
+    buildAppMenu();
+  });
+  ipcMain.on("menu:set-recents", (_event, value: unknown) => {
+    if (!Array.isArray(value)) return;
+    const recents: RecentFolder[] = [];
+    for (const entry of value) {
+      if (!entry || typeof entry !== "object") continue;
+      const { id, name } = entry as { id?: unknown; name?: unknown };
+      if (typeof id !== "string" || typeof name !== "string") continue;
+      recents.push({ id, name });
+    }
+    setRecentFolders(recents);
+  });
+  ipcMain.on("menu:renderer-ready", (event) => {
+    readyRenderers.add(event.sender);
+    flushPendingCommands(event.sender);
+  });
+  ipcMain.on("search:hide", () => hideSearchWindow());
+  ipcMain.on("search:reveal-main", (_event, path: unknown) => {
+    hideSearchWindow();
+    const win = createMainWindow();
+    win.show();
+    win.focus();
+    if (typeof path === "string" && path.length > 0) {
+      win.webContents.send("menu:command", {
+        type: "open-path",
+        path,
+      } satisfies MenuCommand);
+    }
+  });
+
+  registerFsIpc();
+
+  app.on("before-quit", () => {
+    quitting = true;
+    globalShortcut.unregisterAll();
+  });
+
+  app.whenReady().then(async () => {
+    setDesktopLocale(resolveDesktopLocale(app.getLocale()));
+    if (!isDev) {
+      await clearCachesIfUpdated();
+      registerAppProtocol();
+    }
+    buildAppMenu(dispatchMenuCommand);
+    createMainWindow();
+    createSearchWindow();
+    const registered = globalShortcut.register(SEARCH_SHORTCUT, () => {
+      toggleSearchWindow();
+    });
+    if (!registered) {
+      console.warn(`Failed to register global shortcut ${SEARCH_SHORTCUT}`);
+    }
+    initAutoUpdater();
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().filter((w) => w !== searchWindow).length === 0) {
+        createMainWindow();
+      }
+    });
+  });
+
+  app.on("will-quit", () => {
+    globalShortcut.unregisterAll();
+  });
+
+  app.on("window-all-closed", () => {
+    if (quitting) return;
+    // The hidden search overlay counts as a window. Quit when the file manager
+    // is gone on Windows/Linux; keep the search shortcut alive on macOS.
+    const visible = BrowserWindow.getAllWindows().filter(
+      (w) => !w.isDestroyed() && w.isVisible() && w !== searchWindow
+    );
+    if (visible.length === 0 && process.platform !== "darwin") {
+      app.quit();
+    }
+  });
+}

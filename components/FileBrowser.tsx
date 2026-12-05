@@ -1,0 +1,430 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronRight,
+  FolderOpen,
+  Grid2x2,
+  List as ListIcon,
+  Search,
+  FolderUp,
+} from "lucide-react";
+import DesktopAppBanner from "./DesktopAppBanner";
+import FileKindIcon, { kindTint } from "./FileKindIcon";
+import { LogoGlyph } from "./LogoMark";
+import SearchPalette from "./SearchPalette";
+import SettingsMenu from "./SettingsMenu";
+import { useI18n } from "./I18nProvider";
+import { useWindowChrome } from "@/hooks/useWindowChrome";
+import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
+import { formatRelativeTime, type Translate } from "@/lib/i18n";
+import { isElectron } from "@/lib/platform";
+import { canPickFolder, useAppStore } from "@/lib/store";
+import { isTypingTarget, modifierSymbol } from "@/lib/keyboard";
+import type { FileEntry, SpecialFolder } from "@/lib/files/types";
+import type { MenuCommand } from "@/types/floodlight-desktop";
+
+const LOCATION_KEYS: Record<SpecialFolder, "files.home" | "files.desktop" | "files.documents" | "files.downloads" | "files.pictures" | "files.videos" | "files.music"> = {
+  home: "files.home",
+  desktop: "files.desktop",
+  documents: "files.documents",
+  downloads: "files.downloads",
+  pictures: "files.pictures",
+  videos: "files.videos",
+  music: "files.music",
+};
+
+function crumbParts(path: string): string[] {
+  return path.replace(/\\/g, "/").split("/").filter(Boolean);
+}
+
+export default function FileBrowser() {
+  const { t, locale } = useI18n();
+  const chrome = useWindowChrome();
+  const store = useAppStore();
+  const pickerOk = canPickFolder();
+  const [inlineQuery, setInlineQuery] = useState("");
+
+  useEffect(() => {
+    void store.boot();
+    const desktop = window.floodlightDesktop;
+    if (!desktop) return;
+    window.floodlightOpenFolderPicker = () => {
+      void store.pickFolder();
+    };
+    const unsub = desktop.onMenuCommand((command: MenuCommand) => {
+      if (command.type === "open-path") void store.openPath(command.path);
+      if (command.type === "clear-recents") store.clearRecents();
+      if (command.type === "toggle-search") store.setSearchOpen(true);
+    });
+    return () => {
+      unsub();
+      delete window.floodlightOpenFolderPicker;
+    };
+    // boot once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) {
+        if (event.key === "Escape") store.setSearchOpen(false);
+        return;
+      }
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        store.setSearchOpen(true);
+      }
+      if (mod && event.shiftKey && event.code === "Space") {
+        event.preventDefault();
+        store.setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store]);
+
+  const visible = useMemo(() => {
+    const q = inlineQuery.trim().toLowerCase();
+    if (!q) return store.entries;
+    return store.entries.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)
+    );
+  }, [inlineQuery, store.entries]);
+
+  const crumbs = store.path ? crumbParts(store.path) : [];
+
+  return (
+    <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
+      <DesktopAppBanner />
+      <header
+        className={`flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80 ${
+          chrome.draggable ? "app-drag" : ""
+        } ${chrome.trafficLights ? "pl-[5.25rem]" : ""}`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <LogoGlyph size={22} className="app-no-drag shrink-0 text-zinc-800 dark:text-zinc-100" />
+          <span className="hidden text-[13px] font-medium tracking-tight sm:inline">
+            {t("app.name")}
+          </span>
+          {crumbs.length > 0 ? (
+            <nav
+              className="app-no-drag ml-2 hidden min-w-0 items-center gap-1 overflow-hidden text-[12px] text-zinc-500 md:flex"
+              aria-label={t("files.name")}
+            >
+              {crumbs.slice(-4).map((part, i, arr) => (
+                <span key={`${part}-${i}`} className="flex min-w-0 items-center gap-1">
+                  {i > 0 ? <ChevronRight size={12} className="shrink-0 opacity-50" /> : null}
+                  <span className={i === arr.length - 1 ? "truncate font-medium text-zinc-700 dark:text-zinc-200" : "truncate"}>
+                    {part}
+                  </span>
+                </span>
+              ))}
+            </nav>
+          ) : null}
+        </div>
+        <div className="app-no-drag flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void store.pickFolder()}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800"
+            title={t("files.chooseFolder")}
+            aria-label={t("files.chooseFolder")}
+          >
+            <FolderOpen size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => store.setSearchOpen(true)}
+            aria-label={t("common.search")}
+            title={t("common.search")}
+            className="flex h-8 items-center gap-2 rounded-lg border border-zinc-200 px-2 text-[12px] text-zinc-500 transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800 sm:px-2.5"
+          >
+            <Search size={13} />
+            <span className="hidden sm:inline">{t("common.search")}</span>
+            <kbd className="hidden rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-400 sm:inline dark:bg-zinc-800">
+              {modifierSymbol()}K
+            </kbd>
+          </button>
+          <SettingsMenu />
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="hidden w-[15.5rem] shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 md:flex dark:border-zinc-800 dark:bg-zinc-950/40">
+          <div className="px-3 pt-4 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
+            {t("files.locations")}
+          </div>
+          <div className="flex flex-col gap-0.5 px-2">
+            {store.locations.map((loc) => (
+              <button
+                key={loc.id}
+                type="button"
+                onClick={() => void store.openPath(loc.path, t(LOCATION_KEYS[loc.id]))}
+                className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
+                  store.path === loc.path
+                    ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
+                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                }`}
+              >
+                <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
+                {t(LOCATION_KEYS[loc.id])}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => void store.pickFolder()}
+              className="mt-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+            >
+              <FolderOpen size={15} />
+              {t("files.chooseFolder")}
+            </button>
+          </div>
+          {store.recents.length > 0 ? (
+            <div className="mt-4 px-2">
+              <div className="px-1 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
+                {t("files.openFolder")}
+              </div>
+              {store.recents.slice(0, 6).map((recent) => (
+                <button
+                  key={recent.id}
+                  type="button"
+                  onClick={() => void store.openPath(recent.id, recent.name)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                >
+                  <FileKindIcon kind="folder" size={15} className="text-zinc-400" />
+                  <span className="truncate">{recent.name}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800">
+            <p className="text-[11px] font-medium text-zinc-500">{t("index.title")}</p>
+            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+              {t("index.soon")}
+            </p>
+          </div>
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-center gap-2 border-b border-zinc-200/70 px-4 py-2 dark:border-zinc-800">
+            <button
+              type="button"
+              onClick={() => void store.goUp()}
+              disabled={!store.path}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
+              title={t("files.up")}
+              aria-label={t("files.up")}
+            >
+              <FolderUp size={16} />
+            </button>
+            <div className="relative min-w-0 flex-1">
+              <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-zinc-400" />
+              <input
+                value={inlineQuery}
+                onChange={(e) => setInlineQuery(e.target.value)}
+                placeholder={t("search.placeholder")}
+                className="h-8 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-8 text-[13px] outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900"
+              />
+            </div>
+            <div className="flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
+              <button
+                type="button"
+                onClick={() => store.setView("list")}
+                className={`flex h-7 w-7 items-center justify-center rounded-md ${
+                  store.view === "list" ? "bg-white shadow-sm dark:bg-zinc-700" : "text-zinc-400"
+                }`}
+                aria-label={t("files.list")}
+              >
+                <ListIcon size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => store.setView("grid")}
+                className={`flex h-7 w-7 items-center justify-center rounded-md ${
+                  store.view === "grid" ? "bg-white shadow-sm dark:bg-zinc-700" : "text-zinc-400"
+                }`}
+                aria-label={t("files.grid")}
+              >
+                <Grid2x2 size={14} />
+              </button>
+            </div>
+          </div>
+
+          {!store.path ? (
+            <EmptyState
+              pickerOk={pickerOk}
+              onPick={() => void store.pickFolder()}
+            />
+          ) : store.loading ? (
+            <div className="flex flex-1 items-center justify-center text-zinc-400">
+              {t("common.loading")}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
+              {inlineQuery ? t("search.noResults") : t("files.emptyFolder")}
+            </div>
+          ) : store.view === "grid" ? (
+            <Grid entries={visible} onOpen={(e) => void store.openEntry(e)} />
+          ) : (
+            <List
+              entries={visible}
+              onOpen={(e) => void store.openEntry(e)}
+              locale={locale}
+              t={t}
+            />
+          )}
+
+          <footer className="flex h-9 shrink-0 items-center justify-between border-t border-zinc-200/70 px-4 text-[11px] text-zinc-400 dark:border-zinc-800">
+            <span>
+              {visible.length === 1
+                ? t("files.items", { count: 1 })
+                : t("files.itemsPlural", { count: visible.length })}
+            </span>
+            {isElectron ? (
+              <span>{t("search.shortcutHint", { mod: modifierSymbol() })}</span>
+            ) : null}
+          </footer>
+        </main>
+      </div>
+
+      {store.searchOpen ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/40 px-4 pt-[12vh] backdrop-blur-sm dark:bg-black/50">
+          <button
+            type="button"
+            className="absolute inset-0 cursor-default"
+            aria-label={t("common.close")}
+            onClick={() => store.setSearchOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-[44rem]">
+            <SearchPalette
+              items={store.entries}
+              autoFocus
+              overlay
+              onEscape={() => store.setSearchOpen(false)}
+              onOpen={(entry) => {
+                store.setSearchOpen(false);
+                void store.openEntry(entry);
+              }}
+              onReveal={(entry) => {
+                store.setSearchOpen(false);
+                void store.revealEntry(entry);
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyState({
+  pickerOk,
+  onPick,
+}: {
+  pickerOk: boolean;
+  onPick: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <LogoGlyph size={56} className="text-zinc-300 dark:text-zinc-600" />
+      <div className="max-w-md">
+        <h1 className="text-[17px] font-medium tracking-tight">{t("app.name")}</h1>
+        <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">
+          {pickerOk ? t("files.webPrompt") : t("files.unsupportedHelp")}
+        </p>
+      </div>
+      {pickerOk ? (
+        <button
+          type="button"
+          onClick={onPick}
+          className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
+        >
+          {t("files.chooseFolder")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function List({
+  entries,
+  onOpen,
+  locale,
+  t,
+}: {
+  entries: FileEntry[];
+  onOpen: (entry: FileEntry) => void;
+  locale: string;
+  t: Translate;
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto scrollbar-thin">
+      <table className="w-full text-left text-[13px]">
+        <thead className="sticky top-0 bg-zinc-50 text-[11px] font-medium tracking-wide text-zinc-400 dark:bg-zinc-950">
+          <tr>
+            <th className="px-4 py-2 font-medium">{t("files.name")}</th>
+            <th className="w-32 px-4 py-2 font-medium">{t("files.kind")}</th>
+            <th className="w-28 px-4 py-2 font-medium">{t("files.size")}</th>
+            <th className="w-36 px-4 py-2 font-medium">{t("files.modified")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map((entry) => (
+            <tr
+              key={entry.path}
+              onDoubleClick={() => onOpen(entry)}
+              onClick={() => onOpen(entry)}
+              className="cursor-pointer border-t border-zinc-100 hover:bg-white dark:border-zinc-800/80 dark:hover:bg-zinc-900"
+            >
+              <td className="flex items-center gap-2.5 px-4 py-2">
+                <span className={kindTint(entry.kind)}>
+                  <FileKindIcon kind={entry.kind} size={16} />
+                </span>
+                <span className="truncate">{entry.name}</span>
+              </td>
+              <td className="px-4 py-2 text-zinc-500">{t(kindLabelKey(entry.kind))}</td>
+              <td className="px-4 py-2 text-zinc-500">
+                {entry.isDirectory ? "—" : formatBytes(entry.size)}
+              </td>
+              <td className="px-4 py-2 text-zinc-500">
+                {entry.mtime
+                  ? formatRelativeTime(locale as never, entry.mtime)
+                  : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Grid({
+  entries,
+  onOpen,
+}: {
+  entries: FileEntry[];
+  onOpen: (entry: FileEntry) => void;
+}) {
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] content-start gap-3 overflow-auto p-4 scrollbar-thin">
+      {entries.map((entry) => (
+        <button
+          key={entry.path}
+          type="button"
+          onClick={() => onOpen(entry)}
+          className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
+        >
+          <span className={kindTint(entry.kind)}>
+            <FileKindIcon kind={entry.kind} size={32} />
+          </span>
+          <span className="line-clamp-2 w-full text-[12px] leading-snug">{entry.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
