@@ -33,11 +33,12 @@ export function detectPlatform(): Platform {
   return "unknown";
 }
 
-export const DOWNLOAD_PAGE_URL = "https://github.com/wassgha/floodlight/releases";
+export const DOWNLOAD_PAGE_URL = "https://floodlight.pro/#download";
 
+/** The site's `/download` route reads this param. */
 export function downloadUrlFor(platform: Platform): string {
   if (platform === "mobile" || platform === "unknown") return DOWNLOAD_PAGE_URL;
-  return `${DOWNLOAD_PAGE_URL}?platform=${platform}`;
+  return `https://floodlight.pro/download?platform=${platform}`;
 }
 
 export const PLATFORM_LABEL: Record<Platform, string> = {

@@ -13,7 +13,7 @@ The first release is a **system-wide visual search overlay** — the same keyboa
 
 ## Download
 
-See the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Run the web app — pick a folder, browse, and search names until the visual index ships.
+See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Open the [web app](https://floodlight.pro) — pick a folder, browse, and search names until the visual index ships.
 
 - 🔒 **Private by design** — no auth, no uploads; indexing and search stay on-device
 - 🔎 **Floating search** — `⌘⇧Space` / `Ctrl+Shift+Space` from anywhere in the desktop app

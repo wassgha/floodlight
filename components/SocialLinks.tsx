@@ -1,7 +1,7 @@
 export const GITHUB_REPO_URL = "https://github.com/wassgha/floodlight";
 export const DISCORD_INVITE_URL = "https://discord.gg/qJAhYFydat";
 export const X_PROFILE_URL = "https://x.com/wassgha";
-export const WEBSITE_URL = "https://github.com/wassgha/floodlight";
+export const WEBSITE_URL = "https://floodlight.pro";
 import { useI18n } from "./I18nProvider";
 
 export function GitHubIcon({ size }: { size: number }) {
