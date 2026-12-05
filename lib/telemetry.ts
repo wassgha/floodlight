@@ -14,7 +14,9 @@ import { isElectron } from "./platform";
  * Opt-out lives in Settings and is honoured before any of this runs.
  */
 
-const ENDPOINT = process.env.NEXT_PUBLIC_TELEMETRY_ENDPOINT ?? "";
+const ENDPOINT =
+  process.env.NEXT_PUBLIC_TELEMETRY_ENDPOINT ??
+  "https://floodlight.pro/api/telemetry";
 
 const INSTALL_ID_KEY = "floodlight.installId";
 const ENABLED_KEY = "floodlight.telemetry";

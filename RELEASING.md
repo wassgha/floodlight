@@ -38,6 +38,8 @@ npm run notes:preview   # needs AI_GATEWAY_API_KEY in .env
 
 ## Required GitHub secrets
 
+The macOS bundle identifier is `pro.floodlight.app`.
+
 Set these under **Settings → Secrets and variables → Actions**.
 A single Developer ID cert + App Store Connect API key works across app IDs.
 
@@ -49,6 +51,10 @@ A single Developer ID cert + App Store Connect API key works across app IDs.
 | `APPLE_API_KEY_ID` | the API key's 10-character Key ID |
 | `APPLE_API_ISSUER` | the API key's Issuer ID (UUID) |
 | `AI_GATEWAY_API_KEY` | Vercel AI Gateway key — generates release notes in the publish job (optional; skipped if unset) |
+| `SENTRY_DSN` | Floodlight project DSN (`floodlight-00` / `floodlight`) |
+| `SENTRY_ORG` | `floodlight-00` |
+| `SENTRY_PROJECT` | `floodlight` |
+| `SENTRY_AUTH_TOKEN` | org token with `project:releases` — uploads desktop source maps |
 
 `GITHUB_TOKEN` is provided automatically by Actions — no setup needed.
 

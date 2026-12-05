@@ -41,12 +41,20 @@ export function initSentry() {
   if (!dsn) return;
   if (!isTelemetryEnabled()) return;
 
+  // 100% of traces locally so a verification error is easy to find; 10% in
+  // production. Session Replay stays off: this UI is a file manager, and a
+  // replay would be a recording of the user's files.
+  const tracesSampleRate = process.env.NODE_ENV === "development" ? 1.0 : 0.1;
+
   Sentry.init({
     dsn,
     release: process.env.NEXT_PUBLIC_APP_VERSION,
     environment: process.env.NODE_ENV,
     sendDefaultPii: false,
-    tracesSampleRate: 0,
+    dataCollection: { userInfo: false },
+    enableLogs: true,
+    tracesSampleRate,
+    integrations: [Sentry.browserTracingIntegration()],
     ignoreErrors: IGNORE_ERRORS,
     initialScope: {
       tags: { surface: isElectron ? "desktop" : "web" },
@@ -70,6 +78,11 @@ export function initSentry() {
         event.extra = scrubDeep(event.extra) as Record<string, unknown>;
       }
       return event;
+    },
+
+    beforeSendLog(log) {
+      if (log.message) log.message = scrubText(log.message);
+      return log;
     },
   });
 }

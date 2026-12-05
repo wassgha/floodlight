@@ -15,9 +15,16 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const analyticsHost = process.env.NEXT_PUBLIC_VERCEL_ANALYTICS_HOST;
+// Vercel Web Analytics for both the web app and the desktop shell is collected
+// by the deployment at floodlight.pro, so the two show up in one dashboard.
+// The Electron app:// shell cannot serve the default /_vercel/insights paths at
+// all, so the SDK is pointed at absolute URLs through that project's CORS
+// proxy. Left unset in development so the SDK loads its debug script and logs
+// to the console instead of reporting local traffic.
+const analyticsHost =
+  process.env.NEXT_PUBLIC_VERCEL_ANALYTICS_HOST ?? "https://floodlight.pro";
 const analyticsProps =
-  process.env.NODE_ENV === "production" && analyticsHost
+  process.env.NODE_ENV === "production"
     ? {
         scriptSrc: `${analyticsHost}/api/va/script.js`,
         endpoint: `${analyticsHost}/api/va`,
@@ -29,7 +36,7 @@ const description =
   "A local-first file search and organization app. Search by visual context on your device — no uploads, no account.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://github.com/wassgha/floodlight"),
+  metadataBase: new URL("https://floodlight.pro"),
   title,
   description,
   icons: {
@@ -87,7 +94,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full">
         {children}
-        {analyticsHost ? <Analytics {...analyticsProps} /> : null}
+        <Analytics {...analyticsProps} />
       </body>
     </html>
   );

@@ -68,7 +68,7 @@
     "typescript": "^5"
   },
   "build": {
-    "appId": "io.floodlight.app",
+    "appId": "pro.floodlight.app",
     "productName": "Floodlight",
     "directories": {
       "output": "dist",

@@ -85,7 +85,9 @@ function ensureInitialised() {
     release: app.getVersion(),
     environment: app.isPackaged ? "production" : "development",
     sendDefaultPii: false,
-    tracesSampleRate: 0,
+    dataCollection: { userInfo: false },
+    enableLogs: true,
+    tracesSampleRate: app.isPackaged ? 0.1 : 1.0,
     integrations: (defaults) =>
       defaults.filter(
         (integration) =>
@@ -113,6 +115,11 @@ function ensureInitialised() {
       }
       if (event.message) event.message = scrubPaths(event.message);
       return event;
+    },
+
+    beforeSendLog(log) {
+      if (log.message) log.message = scrubPaths(log.message);
+      return log;
     },
   });
 }
