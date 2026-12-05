@@ -99,6 +99,24 @@ const CODE = new Set([
 
 const ARCHIVE = new Set(["zip", "tar", "gz", "tgz", "rar", "7z", "bz2"]);
 
+export function isScreenshotName(name: string): boolean {
+  return /screenshot|screen[ _-]?shot|screen capture|captura de pantalla/i.test(
+    name
+  );
+}
+
+/** MPEG-TS packets are 188 bytes starting with sync byte 0x47. */
+export function isMpegTs(bytes: Uint8Array): boolean {
+  if (bytes.length < 188) return false;
+  let hits = 0;
+  let probes = 0;
+  for (let i = 0; i + 188 <= bytes.length && probes < 4; i += 188) {
+    probes += 1;
+    if (bytes[i] === 0x47) hits += 1;
+  }
+  return probes > 0 && hits === probes;
+}
+
 export function kindFromExtension(
   extension: string,
   isDirectory: boolean
@@ -116,11 +134,26 @@ export function kindFromExtension(
   return "other";
 }
 
+export function classifyKind(
+  name: string,
+  extension: string,
+  isDirectory: boolean,
+  sniff?: Uint8Array
+): FileKind {
+  if (isDirectory) return "folder";
+  const ext = extension.replace(/^\./, "").toLowerCase();
+  if ((ext === "ts" || ext === "mts") && sniff && isMpegTs(sniff)) return "video";
+  const base = kindFromExtension(ext, false);
+  if (base === "image" && isScreenshotName(name)) return "screenshot";
+  return base;
+}
+
 export function kindLabelKey(
   kind: FileKind
 ):
   | "kind.folder"
   | "kind.image"
+  | "kind.screenshot"
   | "kind.video"
   | "kind.audio"
   | "kind.pdf"
@@ -131,8 +164,9 @@ export function kindLabelKey(
   switch (kind) {
     case "folder":
       return "kind.folder";
-    case "image":
     case "screenshot":
+      return "kind.screenshot";
+    case "image":
       return "kind.image";
     case "video":
       return "kind.video";

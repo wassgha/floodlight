@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Bug, ExternalLink, HomeIcon, Moon, Settings, Sun } from "lucide-react";
+import { Bug, ExternalLink, HomeIcon, Moon, Pause, Play, Settings, Sun, Trash2 } from "lucide-react";
 import {
   DiscordIcon,
   DISCORD_INVITE_URL,
@@ -21,6 +21,11 @@ import {
   UI_LOCALE_META,
   isUiLocalePreference,
 } from "@/lib/i18n";
+import { useIndexStatus } from "@/lib/index/use-index";
+import { indexClient } from "@/lib/index/client";
+import { getFileSource } from "@/lib/files/source";
+import FileKindIcon, { kindTint } from "./FileKindIcon";
+import { DriveIndexRing } from "./IndexRing";
 
 const MENU_LINKS = [
   { labelKey: "settings.support", href: DISCORD_INVITE_URL, Icon: DiscordIcon },
@@ -40,6 +45,7 @@ export default function SettingsMenu() {
   const { appearance, setAppearance } = useAppearance();
   const { enabled: telemetry, setEnabled: setTelemetry } = useTelemetryPref();
   const { t, preference, setPreference } = useI18n();
+  const index = useIndexStatus();
 
   return (
     <Popover
@@ -68,7 +74,7 @@ export default function SettingsMenu() {
           id={panelId}
           role="dialog"
           aria-label={t("common.settings")}
-          className="z-40 w-[15rem] overflow-hidden"
+          className="z-40 w-[18rem] overflow-hidden"
         >
           <section className="border-b border-zinc-100 px-3 py-2.5 dark:border-zinc-800">
             <p className="mb-2 text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
@@ -138,6 +144,64 @@ export default function SettingsMenu() {
                 />
               </a>
             ))}
+          </section>
+
+          <section className="border-b border-zinc-100 px-3 py-2.5 dark:border-zinc-800">
+            <p className="mb-2 text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
+              {t("settings.drives")}
+            </p>
+            {index.drives.length === 0 ? (
+              <p className="text-[12px] text-zinc-500">{t("index.idle")}</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {index.drives.map((d) => (
+                  <li key={d.driveId} className="flex items-center gap-2">
+                    <FileKindIcon kind="folder" size={14} className={kindTint("folder")} />
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700 dark:text-zinc-300">
+                      {d.label}
+                    </span>
+                    <DriveIndexRing progress={d} size={14} />
+                    <button
+                      type="button"
+                      title={t("common.remove")}
+                      onClick={() => void indexClient.removeDrive(d.driveId)}
+                      className="rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await getFileSource()?.pickFolder();
+                  if (res?.ok) {
+                    await indexClient.addDrive(res.path, {
+                      label: res.name,
+                      files: res.files,
+                    });
+                    await indexClient.startIndex();
+                  }
+                }}
+                className="text-[12px] text-zinc-600 hover:underline dark:text-zinc-300"
+              >
+                {t("settings.addDrive")}
+              </button>
+              {index.drives.some((d) => d.state === "indexing" || d.state === "crawling") ||
+              index.paused ? (
+                <button
+                  type="button"
+                  onClick={() => void (index.paused ? indexClient.resume() : indexClient.pause())}
+                  className="inline-flex items-center gap-1 text-[12px] text-zinc-600 hover:underline dark:text-zinc-300"
+                >
+                  {index.paused ? <Play size={11} /> : <Pause size={11} />}
+                  {index.paused ? t("index.resume") : t("index.pause")}
+                </button>
+              ) : null}
+            </div>
           </section>
 
           <section className="px-2 py-2.5">

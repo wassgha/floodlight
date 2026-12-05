@@ -1,0 +1,106 @@
+import { app, ipcMain, powerMonitor, utilityProcess, type UtilityProcess } from "electron";
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { indexDir } from "../lib/engine/paths";
+
+let child: UtilityProcess | null = null;
+let nextId = 1;
+const pending = new Map<
+  number,
+  { resolve: (v: unknown) => void; reject: (e: Error) => void }
+>();
+const eventSubscribers = new Set<Electron.WebContents>();
+
+function dataDir(): string {
+  const dir = indexDir(app.getPath("userData"));
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function spawnHost(): UtilityProcess {
+  if (child && child.pid) return child;
+  const script = join(__dirname, "index-host.js");
+  child = utilityProcess.fork(script, [], {
+    serviceName: "floodlight-index",
+    stdio: "pipe",
+  });
+  child.on("message", (message: unknown) => {
+    const data = message as {
+      type?: string;
+      id?: number;
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
+      event?: unknown;
+    };
+    if (data.type === "event") {
+      for (const contents of eventSubscribers) {
+        if (contents.isDestroyed()) {
+          eventSubscribers.delete(contents);
+          continue;
+        }
+        contents.send("index:event", data.event);
+      }
+      return;
+    }
+    if (typeof data.id !== "number") return;
+    const waiter = pending.get(data.id);
+    if (!waiter) return;
+    pending.delete(data.id);
+    if (data.ok) waiter.resolve(data.result);
+    else waiter.reject(new Error(data.error ?? "Index host failed"));
+  });
+  child.on("exit", (code) => {
+    child = null;
+    for (const [id, waiter] of pending) {
+      waiter.reject(new Error(`Index host exited (${code ?? "?"})`));
+      pending.delete(id);
+    }
+  });
+  return child;
+}
+
+function invoke(type: string, payload?: unknown): Promise<unknown> {
+  const proc = spawnHost();
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    proc.postMessage({
+      id,
+      type,
+      payload,
+      dataDir: dataDir(),
+    });
+  });
+}
+
+export function registerIndexIpc(): void {
+  spawnHost();
+  ipcMain.handle("index:invoke", async (_event, type: unknown, payload: unknown) => {
+    if (typeof type !== "string") throw new Error("Missing index message type");
+    if (type === "setPrefs" && payload && typeof payload === "object") {
+      const prefs = payload as { launchAtLogin?: boolean };
+      if (typeof prefs.launchAtLogin === "boolean") {
+        app.setLoginItemSettings({ openAtLogin: prefs.launchAtLogin });
+      }
+    }
+    if (type === "onboard" && payload && typeof payload === "object") {
+      const prefs = payload as { launchAtLogin?: boolean };
+      if (typeof prefs.launchAtLogin === "boolean") {
+        app.setLoginItemSettings({ openAtLogin: prefs.launchAtLogin });
+      }
+    }
+    return invoke(type, payload);
+  });
+  ipcMain.on("index:subscribe", (event) => {
+    eventSubscribers.add(event.sender);
+    event.sender.once("destroyed", () => eventSubscribers.delete(event.sender));
+  });
+  ipcMain.handle("index:on-battery", () => {
+    try {
+      return powerMonitor.isOnBatteryPower();
+    } catch {
+      return false;
+    }
+  });
+}

@@ -11,10 +11,19 @@ import {
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
 import FileKindIcon, { kindTint } from "./FileKindIcon";
+import FilePreview from "./FilePreview";
 import { LogoGlyph } from "./LogoMark";
 import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
+import OnboardingWizard from "./OnboardingWizard";
+import IndexProgress from "./IndexProgress";
+import { DriveIndexRing, driveProgressForPath } from "./IndexRing";
 import { useI18n } from "./I18nProvider";
+import { indexClient } from "@/lib/index/client";
+import { useIndexStatus } from "@/lib/index/use-index";
+import { subscribeWebFolder } from "@/lib/files/web-folder";
+import { getFileSource } from "@/lib/files/source";
+import type { DriveProgress, DriveRow, SearchHit } from "@/lib/engine/types";
 import { useWindowChrome } from "@/hooks/useWindowChrome";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { formatRelativeTime, type Translate } from "@/lib/i18n";
@@ -43,10 +52,15 @@ export default function FileBrowser() {
   const chrome = useWindowChrome();
   const store = useAppStore();
   const pickerOk = canPickFolder();
+  const index = useIndexStatus();
   const [inlineQuery, setInlineQuery] = useState("");
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
     void store.boot();
+    void indexClient.needsOnboarding().then((needed) => {
+      if (needed) setShowOnboarding(true);
+    }).catch(() => undefined);
     const desktop = window.floodlightDesktop;
     if (!desktop) return;
     window.floodlightOpenFolderPicker = () => {
@@ -64,6 +78,14 @@ export default function FileBrowser() {
     // boot once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (showOnboarding) return;
+    return subscribeWebFolder((folder) => {
+      void indexClient.ingestFolder(folder);
+      void store.openPath(folder.path, folder.name);
+    });
+  }, [showOnboarding, store]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -95,6 +117,26 @@ export default function FileBrowser() {
   }, [inlineQuery, store.entries]);
 
   const crumbs = store.path ? crumbParts(store.path) : [];
+
+  async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
+    if (loc != null && window.floodlightDesktop?.openAt) {
+      await window.floodlightDesktop.openAt(hit.path, loc);
+      return;
+    }
+    if ("isDirectory" in hit) {
+      await store.openEntry(hit);
+      return;
+    }
+    await getFileSource()?.open(hit.path);
+  }
+
+  async function revealHit(hit: SearchHit | FileEntry) {
+    if ("isDirectory" in hit) {
+      await store.revealEntry(hit);
+      return;
+    }
+    await getFileSource()?.reveal(hit.path);
+  }
 
   return (
     <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
@@ -170,7 +212,8 @@ export default function FileBrowser() {
                 }`}
               >
                 <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
-                {t(LOCATION_KEYS[loc.id])}
+                <span className="min-w-0 flex-1 truncate">{t(LOCATION_KEYS[loc.id])}</span>
+                <DriveIndexRing progress={driveProgressForPath(loc.path, index.drives)} />
               </button>
             ))}
             <button
@@ -182,7 +225,7 @@ export default function FileBrowser() {
               {t("files.chooseFolder")}
             </button>
           </div>
-          {store.recents.length > 0 ? (
+          {store.recents.length > 0 || index.drives.length > 0 ? (
             <div className="mt-4 px-2">
               <div className="px-1 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
                 {t("files.openFolder")}
@@ -192,20 +235,38 @@ export default function FileBrowser() {
                   key={recent.id}
                   type="button"
                   onClick={() => void store.openPath(recent.id, recent.name)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
+                    store.path === recent.id
+                      ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
+                      : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                  }`}
                 >
-                  <FileKindIcon kind="folder" size={15} className="text-zinc-400" />
-                  <span className="truncate">{recent.name}</span>
+                  <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
+                  <span className="min-w-0 flex-1 truncate">{recent.name}</span>
+                  <DriveIndexRing progress={driveProgressForPath(recent.id, index.drives)} />
                 </button>
               ))}
+              {index.drives
+                .filter((d) => d.path && !store.recents.some((r) => r.id === d.path))
+                .map((d) => (
+                  <button
+                    key={`drive-${d.driveId}`}
+                    type="button"
+                    onClick={() => void store.openPath(d.path, d.label)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
+                      store.path === d.path
+                        ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
+                        : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                    }`}
+                  >
+                    <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
+                    <span className="min-w-0 flex-1 truncate">{d.label}</span>
+                    <DriveIndexRing progress={d} />
+                  </button>
+                ))}
             </div>
           ) : null}
-          <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800">
-            <p className="text-[11px] font-medium text-zinc-500">{t("index.title")}</p>
-            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-              {t("index.soon")}
-            </p>
-          </div>
+          <IndexProgress />
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
@@ -253,7 +314,18 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {!store.path ? (
+          {showOnboarding ? (
+            <OnboardingWizard
+              onDone={() => {
+                setShowOnboarding(false);
+                void indexClient.listDrives().then((rows) => {
+                  const drives = rows as DriveRow[];
+                  const first = drives[0];
+                  if (first) void store.openPath(first.path, first.label);
+                });
+              }}
+            />
+          ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
               onPick={() => void store.pickFolder()}
@@ -267,10 +339,15 @@ export default function FileBrowser() {
               {inlineQuery ? t("search.noResults") : t("files.emptyFolder")}
             </div>
           ) : store.view === "grid" ? (
-            <Grid entries={visible} onOpen={(e) => void store.openEntry(e)} />
+            <Grid
+              entries={visible}
+              drives={index.drives}
+              onOpen={(e) => void store.openEntry(e)}
+            />
           ) : (
             <List
               entries={visible}
+              drives={index.drives}
               onOpen={(e) => void store.openEntry(e)}
               locale={locale}
               t={t}
@@ -304,13 +381,13 @@ export default function FileBrowser() {
               autoFocus
               overlay
               onEscape={() => store.setSearchOpen(false)}
-              onOpen={(entry) => {
+              onOpen={(hit, loc) => {
                 store.setSearchOpen(false);
-                void store.openEntry(entry);
+                void openHit(hit, loc);
               }}
-              onReveal={(entry) => {
+              onReveal={(hit) => {
                 store.setSearchOpen(false);
-                void store.revealEntry(entry);
+                void revealHit(hit);
               }}
             />
           </div>
@@ -352,11 +429,13 @@ function EmptyState({
 
 function List({
   entries,
+  drives,
   onOpen,
   locale,
   t,
 }: {
   entries: FileEntry[];
+  drives: DriveProgress[];
   onOpen: (entry: FileEntry) => void;
   locale: string;
   t: Translate;
@@ -381,10 +460,20 @@ function List({
               className="cursor-pointer border-t border-zinc-100 hover:bg-white dark:border-zinc-800/80 dark:hover:bg-zinc-900"
             >
               <td className="flex items-center gap-2.5 px-4 py-2">
-                <span className={kindTint(entry.kind)}>
-                  <FileKindIcon kind={entry.kind} size={16} />
-                </span>
-                <span className="truncate">{entry.name}</span>
+                {entry.isDirectory ? (
+                  <FileKindIcon kind="folder" size={16} className={kindTint("folder")} />
+                ) : (
+                  <FilePreview
+                    path={entry.path}
+                    kind={entry.kind}
+                    size={16}
+                    className="h-8 w-8 rounded object-cover"
+                  />
+                )}
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                {entry.isDirectory ? (
+                  <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} />
+                ) : null}
               </td>
               <td className="px-4 py-2 text-zinc-500">{t(kindLabelKey(entry.kind))}</td>
               <td className="px-4 py-2 text-zinc-500">
@@ -405,9 +494,11 @@ function List({
 
 function Grid({
   entries,
+  drives,
   onOpen,
 }: {
   entries: FileEntry[];
+  drives: DriveProgress[];
   onOpen: (entry: FileEntry) => void;
 }) {
   return (
@@ -419,10 +510,22 @@ function Grid({
           onClick={() => onOpen(entry)}
           className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
         >
-          <span className={kindTint(entry.kind)}>
-            <FileKindIcon kind={entry.kind} size={32} />
+          {entry.isDirectory ? (
+            <FileKindIcon kind="folder" size={32} className={kindTint("folder")} />
+          ) : (
+            <FilePreview
+              path={entry.path}
+              kind={entry.kind}
+              size={32}
+              className="h-16 w-16 rounded-lg object-cover"
+            />
+          )}
+          <span className="flex w-full items-start justify-center gap-1">
+            <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
+            {entry.isDirectory ? (
+              <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} size={14} />
+            ) : null}
           </span>
-          <span className="line-clamp-2 w-full text-[12px] leading-snug">{entry.name}</span>
         </button>
       ))}
     </div>

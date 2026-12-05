@@ -16,6 +16,32 @@ const isExport = process.env.STATIC_EXPORT === "1";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  serverExternalPackages: [
+    "@electric-sql/pglite",
+    "@electric-sql/pglite-pgvector",
+    "@huggingface/transformers",
+    "pdfjs-dist",
+  ],
+  turbopack: {},
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
+  webpack: (config) => {
+    config.resolve = config.resolve ?? {};
+    config.resolve.alias = {
+      ...(config.resolve.alias ?? {}),
+      "onnxruntime-node": false,
+      sharp: false,
+    };
+    config.resolve.fallback = {
+      ...(config.resolve.fallback ?? {}),
+      fs: false,
+      path: false,
+      crypto: false,
+      os: false,
+      child_process: false,
+    };
+    config.experiments = { ...config.experiments, asyncWebAssembly: true };
+    return config;
+  },
   // Sentry stack traces are unreadable against a minified bundle. The source is
   // public anyway, so serving maps costs no secrecy.
   productionBrowserSourceMaps: true,
