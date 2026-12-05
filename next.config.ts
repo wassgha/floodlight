@@ -23,6 +23,7 @@ const nextConfig: NextConfig = {
     "pdfjs-dist",
   ],
   turbopack: {},
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   webpack: (config) => {
     config.resolve = config.resolve ?? {};
     config.resolve.alias = {

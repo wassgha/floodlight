@@ -94,7 +94,8 @@ type ProgressFn = (event: ModelProgress) => void;
 
 function shouldUseMockEmbedder(): boolean {
   if (typeof process !== "undefined" && process.env) {
-    const flag = process.env.FLOODLIGHT_EMBED;
+    const flag =
+      process.env.FLOODLIGHT_EMBED ?? process.env.NEXT_PUBLIC_FLOODLIGHT_EMBED;
     if (flag === "0" || flag === "mock") return true;
     if (flag === "1" || flag === "real") return false;
     if (process.env.NODE_ENV === "test") return true;

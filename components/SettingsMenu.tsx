@@ -175,7 +175,10 @@ export default function SettingsMenu() {
                 onClick={async () => {
                   const res = await getFileSource()?.pickFolder();
                   if (res?.ok) {
-                    await indexClient.addDrive(res.path, { label: res.name });
+                    await indexClient.addDrive(res.path, {
+                      label: res.name,
+                      files: res.files,
+                    });
                     await indexClient.startIndex();
                   }
                 }}

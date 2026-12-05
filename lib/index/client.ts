@@ -3,6 +3,7 @@
 import type { EngineEvent, EngineStatus, KindCounts, SearchHit } from "@/lib/engine/types";
 import type { DriveSpecial } from "@/lib/engine/types";
 import type { IndexBridge, IndexRequestType } from "./protocol";
+import { relativePathsOf, type PickedWebFolder } from "@/lib/files/web-folder";
 
 let bridge: IndexBridge | null = null;
 let bridgePromise: Promise<IndexBridge> | null = null;
@@ -142,8 +143,15 @@ export const indexClient = {
   search: (query: string, opts?: { kind?: string; limit?: number }) =>
     indexInvoke<SearchHit[]>("search", { query, ...opts }),
   listDrives: () => indexInvoke("listDrives"),
-  addDrive: (path: string, opts?: { label?: string; special?: DriveSpecial }) =>
-    indexInvoke("addDrive", { path, ...opts }),
+  addDrive: (
+    path: string,
+    opts?: { label?: string; special?: DriveSpecial; files?: File[] }
+  ) =>
+    indexInvoke("addDrive", {
+      path,
+      ...opts,
+      relativePaths: relativePathsOf(opts?.files, path),
+    }),
   removeDrive: (id: number) => indexInvoke("removeDrive", { id }),
   setDriveEnabled: (id: number, enabled: boolean) =>
     indexInvoke("setDriveEnabled", { id, enabled }),
@@ -152,10 +160,31 @@ export const indexClient = {
   resume: () => indexInvoke("resume"),
   previewCounts: (path: string) => indexInvoke<KindCounts>("previewCounts", { path }),
   onboard: (payload: {
-    drives: Array<{ path: string; label?: string; special?: DriveSpecial }>;
+    drives: Array<{
+      path: string;
+      label?: string;
+      special?: DriveSpecial;
+      files?: File[];
+    }>;
     launchAtLogin: boolean;
     indexOnBattery: boolean;
-  }) => indexInvoke<EngineStatus>("onboard", payload),
+  }) =>
+    indexInvoke<EngineStatus>("onboard", {
+      ...payload,
+      drives: payload.drives.map((drive) => ({
+        ...drive,
+        relativePaths: relativePathsOf(drive.files, drive.path),
+      })),
+    }),
+  ingestFolder: async (folder: PickedWebFolder) => {
+    await indexInvoke("addDrive", {
+      path: folder.path,
+      label: folder.name,
+      files: folder.files,
+      relativePaths: relativePathsOf(folder.files, folder.path),
+    });
+    return indexInvoke("index", {});
+  },
   setPrefs: (prefs: { launchAtLogin?: boolean; indexOnBattery?: boolean }) =>
     indexInvoke("setPrefs", prefs),
   needsOnboarding: () => indexInvoke<boolean>("needsOnboarding"),

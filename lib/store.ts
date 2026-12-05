@@ -13,6 +13,7 @@ import {
   type RecentFolder,
 } from "@/lib/files/recents";
 import { startSessionReporting, trackEvent } from "@/lib/telemetry";
+import { indexClient } from "@/lib/index/client";
 
 export type ViewMode = "list" | "grid";
 
@@ -120,6 +121,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         error: res.code === "unsupported" ? "files.unsupported" : "error.openFolder",
       });
       return;
+    }
+    try {
+      const files = "files" in res ? res.files : undefined;
+      if (files?.length) {
+        const { rememberWebFolder } = await import("@/lib/files/web-folder");
+        rememberWebFolder({ path: res.path, name: res.name, files });
+      }
+      await indexClient.addDrive(res.path, {
+        label: res.name,
+        files,
+      });
+      void indexClient.startIndex();
+    } catch {
+      // Browsing still works if the index host is unavailable.
     }
     await get().openPath(res.path, res.name);
   },

@@ -37,21 +37,30 @@ export function useIndexStatus(): EngineStatus {
         setStatus((s) => ({ ...s, model: event }));
       }
       if (event.phase === "index") {
-        setStatus((s) => ({
-          ...s,
-          drives: s.drives.map((d) =>
-            d.driveId === event.mountId
-              ? {
-                  ...d,
-                  done: event.done,
-                  total: event.total,
-                  etaSec: event.etaSec,
-                  fileName: event.fileName,
-                  state: event.done >= event.total && event.total > 0 ? "done" : "indexing",
-                }
-              : d
-          ),
-        }));
+        setStatus((s) => {
+          const nextDrive = {
+            driveId: event.mountId,
+            label: event.label,
+            path: "",
+            done: event.done,
+            total: event.total,
+            etaSec: event.etaSec,
+            fileName: event.fileName,
+            state:
+              event.done >= event.total && event.total > 0
+                ? ("done" as const)
+                : ("indexing" as const),
+          };
+          const drives = s.drives.some((d) => d.driveId === event.mountId)
+            ? s.drives.map((d) => (d.driveId === event.mountId ? { ...d, ...nextDrive } : d))
+            : [...s.drives, nextDrive];
+          return {
+            ...s,
+            drives,
+            filesIndexed: event.done,
+            filesPending: Math.max(0, event.total - event.done),
+          };
+        });
       }
       if (event.phase === "status") {
         setStatus((s) => ({ ...s, paused: event.paused, onBattery: event.onBattery }));

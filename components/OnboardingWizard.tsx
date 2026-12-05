@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { FolderPlus } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { LogoGlyph } from "./LogoMark";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
+import {
+  filesFromDrop,
+  folderFromFiles,
+  openWebFolderPicker,
+  rememberWebFolder,
+  subscribeWebFolder,
+  type PickedWebFolder,
+} from "@/lib/files/web-folder";
 import type { DriveSpecial, KindCounts } from "@/lib/engine/types";
 import type { SpecialFolder } from "@/lib/files/types";
 import { isElectron } from "@/lib/platform";
@@ -25,6 +33,7 @@ interface Candidate {
   label: string;
   counts: KindCounts | null;
   selected: boolean;
+  files?: File[];
 }
 
 export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
@@ -62,27 +71,52 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
     })();
   }, [t]);
 
-  async function addCustom() {
-    const source = getFileSource();
-    if (!source) return;
-    const res = await source.pickFolder();
-    if (!res.ok) return;
+  const addFolder = useCallback(async (folder: PickedWebFolder) => {
+    rememberWebFolder(folder);
     let counts: KindCounts | null = null;
     try {
-      counts = await indexClient.previewCounts(res.path);
+      await indexClient.addDrive(folder.path, {
+        label: folder.name,
+        files: folder.files,
+      });
+      counts = await indexClient.previewCounts(folder.path);
     } catch {
       counts = null;
     }
     setCandidates((list) => [
-      ...list.filter((c) => c.path !== res.path),
+      ...list.filter((c) => c.path !== folder.path),
       {
         special: null,
-        path: res.path,
-        label: res.name,
+        path: folder.path,
+        label: folder.name,
         counts,
         selected: true,
+        files: folder.files,
       },
     ]);
+  }, []);
+
+  useEffect(() => {
+    if (step !== 2) return;
+    return subscribeWebFolder((folder) => {
+      void addFolder(folder);
+    });
+  }, [step, addFolder]);
+
+  async function addCustom() {
+    if (isElectron) {
+      const source = getFileSource();
+      if (!source) return;
+      const res = await source.pickFolder();
+      if (!res.ok) return;
+      await addFolder({
+        path: res.path,
+        name: res.name,
+        files: res.files ?? [],
+      });
+      return;
+    }
+    openWebFolderPicker();
   }
 
   async function finish() {
@@ -91,7 +125,12 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
       await indexClient.onboard({
         drives: candidates
           .filter((c) => c.selected)
-          .map((c) => ({ path: c.path, label: c.label, special: c.special })),
+          .map((c) => ({
+            path: c.path,
+            label: c.label,
+            special: c.special,
+            files: c.files,
+          })),
         launchAtLogin: isElectron ? launchAtLogin : false,
         indexOnBattery,
       });
@@ -123,9 +162,9 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
           <>
             <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.foldersBody")}</p>
-            <ul className="mt-4 max-h-64 space-y-1 overflow-auto">
+            <ul className="mt-4 max-h-64 space-y-1 overflow-auto" data-testid="onboard-folders">
               {candidates.map((c) => (
-                <li key={c.path}>
+                <li key={c.path} data-testid="onboard-candidate">
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
                     <input
                       type="checkbox"
@@ -160,6 +199,16 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
             <button
               type="button"
               onClick={() => void addCustom()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const folder = folderFromFiles(filesFromDrop(e.dataTransfer));
+                if (folder) void addFolder(folder);
+              }}
+              data-testid="onboard-extra-folder"
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-[12px] text-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
             >
               <FolderPlus size={14} />

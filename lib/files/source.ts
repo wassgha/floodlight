@@ -103,7 +103,12 @@ async function walkHandle(path: string): Promise<DirectoryHandle | null> {
 
 async function listBrowser(dirPath: string): Promise<FsResult<{ entries: FileEntry[]; path: string }>> {
   const handle = await walkHandle(dirPath);
-  if (!handle) return { ok: false, code: "not-found" };
+  if (!handle) {
+    const { listRememberedFolder } = await import("./web-folder");
+    const remembered = await listRememberedFolder(dirPath);
+    if (remembered) return { ok: true, entries: remembered, path: dirPath };
+    return { ok: false, code: "not-found" };
+  }
   const entries: FileEntry[] = [];
   try {
     for await (const [name, child] of handle.entries()) {
@@ -160,7 +165,9 @@ function browserSource(): FileSource {
       if (slash <= 0) return { ok: true, path: null };
       return { ok: true, path: filePath.slice(0, slash) };
     },
-    async open() {
+    async open(filePath) {
+      const { openRememberedFile } = await import("./web-folder");
+      if (openRememberedFile(filePath)) return { ok: true };
       return { ok: false, code: "unsupported" };
     },
     async reveal() {
@@ -172,23 +179,22 @@ function browserSource(): FileSource {
           showDirectoryPicker?: () => Promise<DirectoryHandle>;
         }
       ).showDirectoryPicker;
-      if (typeof picker !== "function") {
-        return { ok: false, code: "unsupported" };
+      if (typeof picker === "function") {
+        try {
+          const handle = await picker();
+          const path = handle.name || "Folder";
+          browserRoots.set(path, handle);
+          return { ok: true, path, name: handle.name };
+        } catch (err) {
+          const name = err instanceof DOMException ? err.name : "";
+          if (name === "AbortError") return { ok: false, code: "cancelled" };
+        }
       }
-      try {
-        const handle = await picker();
-        const path = handle.name || "Folder";
-        browserRoots.set(path, handle);
-        return { ok: true, path, name: handle.name };
-      } catch (err) {
-        const name = err instanceof DOMException ? err.name : "";
-        if (name === "AbortError") return { ok: false, code: "cancelled" };
-        return {
-          ok: false,
-          code: "failed",
-          detail: err instanceof Error ? err.message : String(err),
-        };
-      }
+      const { pickWebFolder, rememberWebFolder } = await import("./web-folder");
+      const folder = await pickWebFolder();
+      if (!folder) return { ok: false, code: "cancelled" };
+      rememberWebFolder(folder);
+      return { ok: true, path: folder.path, name: folder.name, files: folder.files };
     },
   };
 }
@@ -202,8 +208,7 @@ export function getFileSource(): FileSource | null {
 export function canPickFolder(): boolean {
   if (typeof window === "undefined") return false;
   if (window.floodlightDesktop?.fs) return true;
-  return typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker ===
-    "function";
+  return true;
 }
 
 export type { FileEntry, FileSource, FsResult, SpecialFolder };

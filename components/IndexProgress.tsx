@@ -38,7 +38,13 @@ export default function IndexProgress() {
             const pct = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
             return (
               <li key={d.driveId}>
-                <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                <div
+                  className="flex items-center justify-between text-[10px] text-zinc-500"
+                  data-testid="index-progress"
+                  data-done={d.done}
+                  data-total={d.total}
+                  data-state={d.state}
+                >
                   <span className="truncate">{d.label}</span>
                   <span>
                     {d.done}/{d.total || "—"}

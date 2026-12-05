@@ -178,3 +178,79 @@ export function createHandleAdapter(
     },
   };
 }
+
+/** Index files picked via &lt;input webkitdirectory&gt; or a drop, with no directory handle. */
+export function createFileMapAdapter(
+  files: Map<string, File>,
+  rootKey: string
+): FsAdapter {
+  function childPrefix(dirPath: string): string {
+    if (dirPath === rootKey) return "";
+    const rest = dirPath.startsWith(`${rootKey}/`)
+      ? dirPath.slice(rootKey.length + 1)
+      : dirPath;
+    return rest ? `${rest}/` : "";
+  }
+
+  return {
+    async list(dirPath) {
+      const prefix = childPrefix(dirPath);
+      const dirs = new Set<string>();
+      const out: ListedEntry[] = [];
+      for (const [rel, file] of files) {
+        if (prefix && !rel.startsWith(prefix)) continue;
+        const rest = prefix ? rel.slice(prefix.length) : rel;
+        if (!rest) continue;
+        const slash = rest.indexOf("/");
+        if (slash >= 0) {
+          dirs.add(rest.slice(0, slash));
+          continue;
+        }
+        if (isHiddenName(rest)) continue;
+        out.push({
+          name: rest,
+          path: `${dirPath.replace(/\/$/, "")}/${rest}`,
+          relative: rest,
+          isDirectory: false,
+          size: file.size,
+          mtime: file.lastModified,
+          inode: null,
+          device: null,
+        });
+      }
+      for (const name of dirs) {
+        if (isHiddenName(name)) continue;
+        out.push({
+          name,
+          path: `${dirPath.replace(/\/$/, "")}/${name}`,
+          relative: name,
+          isDirectory: true,
+          size: 0,
+          mtime: 0,
+          inode: null,
+          device: null,
+        });
+      }
+      return out;
+    },
+    async read(filePath) {
+      const rel = filePath.startsWith(`${rootKey}/`)
+        ? filePath.slice(rootKey.length + 1)
+        : filePath;
+      const file = files.get(rel) ?? files.get(filePath);
+      if (!file) throw new Error(`Not a file: ${filePath}`);
+      const buf = new Uint8Array(await file.arrayBuffer());
+      return { bytes: buf, size: file.size, mtime: file.lastModified };
+    },
+    async exists(p) {
+      const rel = p.startsWith(`${rootKey}/`) ? p.slice(rootKey.length + 1) : p;
+      if (p === rootKey || rel === "") return true;
+      if (files.has(rel) || files.has(p)) return true;
+      const prefix = `${rel}/`;
+      for (const key of files.keys()) {
+        if (key.startsWith(prefix) || key === rel) return true;
+      }
+      return false;
+    },
+  };
+}

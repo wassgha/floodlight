@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openEngineDb } from "../lib/engine/db";
@@ -7,7 +7,7 @@ import { MockEmbedder, mockEmbed } from "../lib/engine/embedder";
 import { decodeWav } from "../lib/engine/extract";
 import { Indexer } from "../lib/engine/indexer";
 import { hybridSearch, hintKind, isInvoiceLike } from "../lib/engine/search";
-import { createNodeAdapter } from "../lib/engine/fs-access";
+import { createFileMapAdapter, createNodeAdapter } from "../lib/engine/fs-access";
 import { classifyKind, isMpegTs, isScreenshotName } from "../lib/files/kinds";
 
 process.env.FLOODLIGHT_EMBED = "0";
@@ -131,6 +131,45 @@ async function main() {
   let n = 0;
   for (let i = 0; i < qvec.length; i++) n += qvec[i] * qvec[i];
   assert(Math.abs(n - 1) < 0.02, "l2 normalized");
+
+  const mapped = new File([new Uint8Array(png1x1())], "cat-on-a-windowsill.jpg", {
+    type: "image/jpeg",
+  });
+  const fileMap = new Map<string, File>([["Photos/cat-on-a-windowsill.jpg", mapped]]);
+  const mapAdapter = createFileMapAdapter(fileMap, "floodlight-media");
+  const top = await mapAdapter.list("floodlight-media");
+  assert(top.some((e) => e.name === "Photos" && e.isDirectory), "file map lists Photos");
+  const photos = await mapAdapter.list("floodlight-media/Photos");
+  assert(
+    photos.some((e) => e.name === "cat-on-a-windowsill.jpg" && !e.isDirectory),
+    "file map lists jpeg"
+  );
+  const bytes = await mapAdapter.read("floodlight-media/Photos/cat-on-a-windowsill.jpg");
+  assert(bytes.bytes.length > 0, "file map reads bytes");
+
+  const mediaRoot = "/tmp/floodlight-media";
+  if (existsSync(mediaRoot)) {
+    const db3 = await openEngineDb({ mode: "memory" });
+    const mediaDrive = await addDrive(db3, mediaRoot, { label: "Media" });
+    const mediaIndexer = new Indexer(db3, { adapter, embedder });
+    await mediaIndexer.run(mediaDrive.id);
+    const catHits = await hybridSearch(db3, embedder, { query: "cat", limit: 10 });
+    assert(
+      catHits.some((h) => /cat/i.test(h.name) || /cat/i.test(h.path)),
+      "real media search cat"
+    );
+    const sunsetHits = await hybridSearch(db3, embedder, { query: "sunset", limit: 10 });
+    assert(
+      sunsetHits.some((h) => /sunset/i.test(h.name)),
+      "real media search sunset"
+    );
+    const vacationHits = await hybridSearch(db3, embedder, { query: "vacation", limit: 10 });
+    assert(
+      vacationHits.some((h) => /vacation/i.test(h.name)),
+      "real media search vacation"
+    );
+    await db3.close();
+  }
 
   rmSync(root, { recursive: true, force: true });
   await db.close();

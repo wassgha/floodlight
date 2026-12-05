@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
 import FileKindIcon, { kindTint } from "./FileKindIcon";
+import FilePreview from "./FilePreview";
 import { LogoGlyph } from "./LogoMark";
 import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
@@ -18,8 +19,9 @@ import OnboardingWizard from "./OnboardingWizard";
 import IndexProgress from "./IndexProgress";
 import { useI18n } from "./I18nProvider";
 import { indexClient } from "@/lib/index/client";
+import { subscribeWebFolder } from "@/lib/files/web-folder";
 import { getFileSource } from "@/lib/files/source";
-import type { SearchHit } from "@/lib/engine/types";
+import type { DriveRow, SearchHit } from "@/lib/engine/types";
 import { useWindowChrome } from "@/hooks/useWindowChrome";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { formatRelativeTime, type Translate } from "@/lib/i18n";
@@ -73,6 +75,14 @@ export default function FileBrowser() {
     // boot once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (showOnboarding) return;
+    return subscribeWebFolder((folder) => {
+      void indexClient.ingestFolder(folder);
+      void store.openPath(folder.path, folder.name);
+    });
+  }, [showOnboarding, store]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -278,7 +288,16 @@ export default function FileBrowser() {
           </div>
 
           {showOnboarding ? (
-            <OnboardingWizard onDone={() => setShowOnboarding(false)} />
+            <OnboardingWizard
+              onDone={() => {
+                setShowOnboarding(false);
+                void indexClient.listDrives().then((rows) => {
+                  const drives = rows as DriveRow[];
+                  const first = drives[0];
+                  if (first) void store.openPath(first.path, first.label);
+                });
+              }}
+            />
           ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
@@ -407,9 +426,12 @@ function List({
               className="cursor-pointer border-t border-zinc-100 hover:bg-white dark:border-zinc-800/80 dark:hover:bg-zinc-900"
             >
               <td className="flex items-center gap-2.5 px-4 py-2">
-                <span className={kindTint(entry.kind)}>
-                  <FileKindIcon kind={entry.kind} size={16} />
-                </span>
+                <FilePreview
+                  path={entry.path}
+                  kind={entry.kind}
+                  size={16}
+                  className="h-8 w-8 rounded object-cover"
+                />
                 <span className="truncate">{entry.name}</span>
               </td>
               <td className="px-4 py-2 text-zinc-500">{t(kindLabelKey(entry.kind))}</td>
@@ -445,9 +467,12 @@ function Grid({
           onClick={() => onOpen(entry)}
           className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
         >
-          <span className={kindTint(entry.kind)}>
-            <FileKindIcon kind={entry.kind} size={32} />
-          </span>
+          <FilePreview
+            path={entry.path}
+            kind={entry.kind}
+            size={32}
+            className="h-16 w-16 rounded-lg object-cover"
+          />
           <span className="line-clamp-2 w-full text-[12px] leading-snug">{entry.name}</span>
         </button>
       ))}

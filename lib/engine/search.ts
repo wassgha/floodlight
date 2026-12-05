@@ -121,6 +121,9 @@ export async function hybridSearch(
     let score = z + kw * (invoice ? 1.4 : 0.35);
     if (hinted && row.file_kind === hinted) score += 0.35;
     const name = row.path.replace(/\\/g, "/").split("/").pop() ?? row.path;
+    const hay = `${name} ${row.path}`.replace(/[-_./\\]+/g, " ").toLowerCase();
+    const needle = query.toLowerCase();
+    if (name.toLowerCase().includes(needle) || hay.includes(needle)) score += 2.5;
     const hit: SearchHit & { raw: number } = {
       fileId: Number(row.file_id),
       path: row.path,

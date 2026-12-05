@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
 import { useI18n } from "./I18nProvider";
-import FileKindIcon, { kindTint } from "./FileKindIcon";
+import FilePreview from "./FilePreview";
 import { LogoGlyph } from "./LogoMark";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { rankMatches } from "@/lib/search/match";
@@ -103,7 +103,6 @@ export default function SearchPalette({
     return () => window.clearTimeout(timer);
   }, [query, items]);
 
-  const current = hits[active];
   const groups = useMemo(() => {
     const map = new Map<FileKind, SearchHit[]>();
     for (const hit of hits) {
@@ -112,11 +111,18 @@ export default function SearchPalette({
       list.push(hit);
       map.set(key, list);
     }
-    return GROUP_ORDER.filter((k) => map.has(k)).map((k) => ({
+    const preferred = hits[0]?.kind;
+    const order =
+      preferred && GROUP_ORDER.includes(preferred)
+        ? [preferred, ...GROUP_ORDER.filter((k) => k !== preferred)]
+        : GROUP_ORDER;
+    return order.filter((k) => map.has(k)).map((k) => ({
       kind: k,
       hits: map.get(k)!,
     }));
   }, [hits]);
+  const flat = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
+  const current = flat[active] ?? hits[active];
 
   function submit(openAt = false) {
     if (!current) return;
@@ -141,6 +147,7 @@ export default function SearchPalette({
         )}
         <input
           ref={inputRef}
+          data-testid="search-input"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -153,7 +160,7 @@ export default function SearchPalette({
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setActive((i) => Math.min(hits.length - 1, i + 1));
+              setActive((i) => Math.min(flat.length - 1, i + 1));
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setActive((i) => Math.max(0, i - 1));
@@ -211,13 +218,15 @@ export default function SearchPalette({
                 </p>
                 <ul role="listbox" aria-label={t("common.search")}>
                   {group.hits.map((hit) => {
-                    const i = hits.indexOf(hit);
+                    const i = flat.indexOf(hit);
                     const selected = i === active;
                     return (
                       <li key={`${hit.path}:${hit.loc ?? ""}:${i}`}>
                         <button
                           type="button"
                           role="option"
+                          data-testid="search-hit"
+                          data-path={hit.path}
                           aria-selected={selected}
                           onMouseEnter={() => setActive(i)}
                           onClick={() => onOpen(hit, hit.loc)}
@@ -231,9 +240,12 @@ export default function SearchPalette({
                                 : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
                           }`}
                         >
-                          <span className={kindTint(hit.kind)}>
-                            <FileKindIcon kind={hit.kind} size={18} />
-                          </span>
+                          <FilePreview
+                            path={hit.path}
+                            kind={hit.kind}
+                            size={18}
+                            className="h-9 w-9 shrink-0 rounded-md object-cover"
+                          />
                           <span className="min-w-0 flex-1">
                             <span
                               className={`block truncate text-[13px] font-medium ${
@@ -275,8 +287,13 @@ export default function SearchPalette({
                 : "border-zinc-100 dark:border-zinc-800"
             }`}
           >
-            <span className={`mb-3 ${kindTint(current.kind)}`}>
-              <FileKindIcon kind={current.kind} size={36} />
+            <span className="mb-3 block">
+              <FilePreview
+                path={current.path}
+                kind={current.kind}
+                size={36}
+                className="h-28 w-full rounded-lg object-cover"
+              />
             </span>
             <p className={`truncate text-[13px] font-medium ${overlay ? "text-white" : ""}`}>
               {current.name}

@@ -32,5 +32,5 @@ export interface FileSource {
   parent(filePath: string): Promise<FsResult<{ path: string | null }>>;
   open(filePath: string): Promise<FsResult>;
   reveal(filePath: string): Promise<FsResult>;
-  pickFolder(): Promise<FsResult<{ path: string; name: string }>>;
+  pickFolder(): Promise<FsResult<{ path: string; name: string; files?: File[] }>>;
 }
