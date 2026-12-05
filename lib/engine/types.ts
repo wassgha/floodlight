@@ -92,10 +92,12 @@ export interface IndexProgress {
   phase: "index";
   mountId: number;
   label: string;
+  path?: string;
   done: number;
   total: number;
   etaSec: number | null;
   fileName: string | null;
+  state?: DriveProgress["state"];
 }
 
 export type EngineEvent =

@@ -38,20 +38,22 @@ export function useIndexStatus(): EngineStatus {
       }
       if (event.phase === "index") {
         setStatus((s) => {
+          const prev = s.drives.find((d) => d.driveId === event.mountId);
           const nextDrive = {
             driveId: event.mountId,
             label: event.label,
-            path: "",
+            path: event.path ?? prev?.path ?? "",
             done: event.done,
             total: event.total,
             etaSec: event.etaSec,
             fileName: event.fileName,
             state:
-              event.done >= event.total && event.total > 0
+              event.state ??
+              (event.done >= event.total && event.total > 0
                 ? ("done" as const)
-                : ("indexing" as const),
+                : ("indexing" as const)),
           };
-          const drives = s.drives.some((d) => d.driveId === event.mountId)
+          const drives = prev
             ? s.drives.map((d) => (d.driveId === event.mountId ? { ...d, ...nextDrive } : d))
             : [...s.drives, nextDrive];
           return {

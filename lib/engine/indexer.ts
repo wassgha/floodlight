@@ -47,7 +47,7 @@ export class Indexer {
   }
 
   private async runDrive(driveId: number, root: string, label: string): Promise<void> {
-    this.emitIndex(driveId, label, 0, 1, "crawling", null);
+    this.emitIndex(driveId, label, 0, 1, "crawling", null, null, root);
     const crawled = await crawlDrive(this.options.adapter, root);
     await this.syncFiles(driveId, crawled);
     const pending = await this.pendingFiles(driveId);
@@ -85,9 +85,9 @@ export class Indexer {
       const rate = done / Math.max(elapsed, 0.2);
       const etaSec = rate > 0 ? Math.round((total - done) / rate) : null;
       const last = batch[batch.length - 1];
-      this.emitIndex(driveId, label, done, total, "indexing", last?.name ?? null, etaSec);
+      this.emitIndex(driveId, label, done, total, "indexing", last?.name ?? null, etaSec, root);
     }
-    this.emitIndex(driveId, label, total, total, "done", null, 0);
+    this.emitIndex(driveId, label, total, total, "done", null, 0, root);
   }
 
   private emitIndex(
@@ -95,18 +95,21 @@ export class Indexer {
     label: string,
     done: number,
     total: number,
-    _state: DriveProgress["state"],
+    state: DriveProgress["state"],
     fileName: string | null,
-    etaSec: number | null = null
+    etaSec: number | null = null,
+    path?: string
   ): void {
     this.options.onEvent?.({
       phase: "index",
       mountId: driveId,
       label,
+      path,
       done,
       total,
       etaSec,
       fileName,
+      state,
     });
   }
 

@@ -85,15 +85,18 @@ export class EngineHost {
       embedder: this.embedder,
       onEvent: (event) => {
         if (event.phase === "index") {
+          const prev = this.driveProgress.get(event.mountId);
           this.driveProgress.set(event.mountId, {
             driveId: event.mountId,
             label: event.label,
-            path: "",
+            path: event.path ?? prev?.path ?? "",
             done: event.done,
             total: event.total,
             etaSec: event.etaSec,
             fileName: event.fileName,
-            state: event.done >= event.total && event.total > 0 ? "done" : "indexing",
+            state:
+              event.state ??
+              (event.done >= event.total && event.total > 0 ? "done" : "indexing"),
           });
         }
         this.emit(event);

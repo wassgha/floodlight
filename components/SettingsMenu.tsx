@@ -24,6 +24,7 @@ import {
 import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
+import { FolderWithProgress } from "./IndexRing";
 
 const MENU_LINKS = [
   { labelKey: "settings.support", href: DISCORD_INVITE_URL, Icon: DiscordIcon },
@@ -154,6 +155,7 @@ export default function SettingsMenu() {
               <ul className="space-y-1.5">
                 {index.drives.map((d) => (
                   <li key={d.driveId} className="flex items-center gap-2">
+                    <FolderWithProgress progress={d} iconSize={14} ringSize={20} />
                     <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700 dark:text-zinc-300">
                       {d.label}
                     </span>
