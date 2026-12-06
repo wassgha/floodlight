@@ -109,6 +109,16 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
 
   const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.prefsTitle", "onboard.doneTitle"] as const;
   const measured = model.status === "downloading" && !model.indeterminate;
+  const modelProgress = model.status !== "ready" && (
+    <div className="min-w-0 flex items-center gap-2 text-[12px] text-zinc-500">
+      {model.status !== "error" && (
+        <span aria-hidden="true"><IndexRing done={model.percent} total={measured ? 100 : 0} state="indexing" size={16} /></span>
+      )}
+      {model.status === "error" ? t("index.modelError") : model.status === "downloading"
+        ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: Math.round(model.percent) })
+        : t("index.modelLoad")}
+    </div>
+  );
   const content = (
       <div className="w-full max-w-lg">
         <div className="flex items-center justify-between">
@@ -127,13 +137,6 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.welcomeBody")}</p>
             <p className="mt-3 text-[12px] text-zinc-400">{t("onboard.modelNote")}</p>
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="ml-auto mt-6 flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-            >
-              {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
-            </button>
           </>
         ) : null}
         {step === 2 ? (
@@ -211,19 +214,6 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               <FolderPlus size={14} />
               {t("onboard.extraFolder")}
             </button>
-            <div className="mt-6 flex justify-between">
-              <button type="button" onClick={() => setStep(1)} className="text-[13px] text-zinc-500">
-                {t("common.back")}
-              </button>
-              <button
-                type="button"
-                disabled={choosing}
-                onClick={() => setStep(3)}
-                className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-              >
-                {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
-              </button>
-            </div>
           </>
         ) : null}
         {step === 3 ? (
@@ -283,16 +273,22 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             </button>
           </>
         ) : null}
-        {model.status !== "ready" && (
-          <div className="mt-4 flex items-center gap-2 text-[12px] text-zinc-500">
-            {model.status !== "error" && (
-              <span aria-hidden="true"><IndexRing done={model.percent} total={measured ? 100 : 0} state="indexing" size={16} /></span>
-            )}
-            {model.status === "error" ? t("index.modelError") : model.status === "downloading"
-              ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: Math.round(model.percent) })
-              : t("index.modelLoad")}
+        {(step === 1 || step === 2) ? (
+          <div className="mt-6 flex items-center gap-3">
+            {modelProgress}
+            <div className="ml-auto flex shrink-0 items-center gap-3">
+              {step === 2 && (
+                <button type="button" onClick={() => setStep(1)} className="text-[13px] text-zinc-500">
+                  {t("common.back")}
+                </button>
+              )}
+              <button type="button" disabled={step === 2 && choosing} onClick={() => setStep(step === 1 ? 2 : 3)}
+                className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
+                {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
+              </button>
+            </div>
           </div>
-        )}
+        ) : modelProgress && <div className="mt-4">{modelProgress}</div>}
       </div>
   );
 
