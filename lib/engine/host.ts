@@ -129,19 +129,22 @@ export class EngineHost {
     if (!this.db) return;
     const current = this.fingerprintKey();
     const stored = await getMeta(this.db, "fingerprint");
-    if (stored && this.shouldInvalidate(stored, current)) {
-      await this.db.query(
-        "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
-      );
-    }
-    await setMeta(this.db, "fingerprint", current);
+    await this.db.transaction(async (tx) => {
+      if (stored && this.shouldInvalidate(stored, current)) {
+        await tx.query("UPDATE segments SET embedding = NULL WHERE embedding IS NOT NULL");
+        await tx.query(
+          "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
+        );
+      }
+      await setMeta(tx, "fingerprint", current);
+    });
   }
 
   private async resumePendingIndex(): Promise<void> {
     if (!this.db) return;
     if ((await getMeta(this.db, "onboarded")) !== "1") return;
     const pending = await this.db.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM files WHERE state IN ('pending', 'partial')`
+      `SELECT count(*)::text AS n FROM files WHERE state IN ('pending', 'partial') OR (state = 'failed' AND kind = 'video')`
     );
     if (Number(pending.rows[0]?.n ?? 0) > 0) void this.index();
   }

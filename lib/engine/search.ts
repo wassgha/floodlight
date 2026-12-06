@@ -15,12 +15,12 @@ const KIND_HINTS: Array<{ re: RegExp; kind: FileKind }> = [
   { re: /\b(doc|document|invoice|receipt|contract)\b/i, kind: "doc" },
 ];
 
-/**
- * Cosine distance above this is treated as unrelated. Dummy / mixed-space
- * embeddings cluster around ~1.0 and used to drown out filename matches.
- */
-const VEC_DIST_MAX = 0.82;
-const VEC_WEIGHT = 2.2;
+const SEMANTIC_Z_MIN = 2;
+const SEMANTIC_COSINE_MIN = 0.35;
+const SMALL_INDEX_COSINE_MIN = 0.65;
+const MIN_BASELINE_FILES = 8;
+const MIN_MODALITY_FILES = 20;
+const MIN_STANDARD_DEVIATION = 0.02;
 const KW_WEIGHT = 1.8;
 const KW_INVOICE_WEIGHT = 2.6;
 const NAME_WEIGHT = 1.15;
@@ -93,7 +93,7 @@ interface RawRow {
   excerpt: string | null;
   segment_kind: SearchHit["segmentKind"];
   modality: Modality;
-  dist: number | null;
+  semantic: number | null;
   kw: number | null;
 }
 
@@ -162,17 +162,17 @@ export async function hybridSearch(
 
   let queryVec: Float32Array | null = null;
   try {
-    if (embedder.ready) queryVec = await embedder.embedQuery(query);
+    if (embedder.ready && !embedder.mock) queryVec = await embedder.embedQuery(query);
   } catch {
     queryVec = null;
   }
 
   const [vecRows, kwRows, nameHits] = await Promise.all([
     queryVec
-      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, embedder.visual)
+      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, limit)
       : Promise.resolve([] as RawRow[]),
     keywordSearch(db, query, driveId, pathPrefix),
-    nameFallback(db, query, limit, hinted, pathPrefix),
+    nameFallback(db, query, limit, hinted, pathPrefix, driveId),
   ]);
 
   const merged = new Map<string, RawRow>();
@@ -187,7 +187,6 @@ export async function hybridSearch(
       continue;
     }
     prev.kw = row.kw;
-    if (prev.dist == null) prev.dist = row.dist;
   }
 
   const best = new Map<string, SearchHit>();
@@ -198,11 +197,7 @@ export async function hybridSearch(
   }
 
   for (const row of merged.values()) {
-    const dist = row.dist;
-    const vecScore =
-      dist != null && Number.isFinite(dist) && dist < VEC_DIST_MAX
-        ? (1 - dist) * VEC_WEIGHT
-        : 0;
+    const vecScore = row.semantic ?? 0;
     const kwScore = (row.kw ?? 0) * kwWeight;
     let score = vecScore + kwScore;
     if (hinted && row.file_kind === hinted) score += KIND_HINT_BONUS;
@@ -218,7 +213,7 @@ export async function hybridSearch(
     if (!best.has(hit.path)) best.set(hit.path, hit);
   }
 
-  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+  return [...best.values()].sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, limit);
 }
 
 async function vectorSearch(
@@ -226,34 +221,57 @@ async function vectorSearch(
   vec: string,
   driveId: number | null,
   pathPrefix: string | null,
-  visual: boolean
+  limit: number
 ): Promise<RawRow[]> {
-  const params: unknown[] = [vec, VEC_DIST_MAX];
+  if (limit <= 0) return [];
+  const params: unknown[] = [vec, limit];
   let driveClause = "";
   if (driveId != null) {
     params.push(driveId);
     driveClause = `AND f.drive_id = $${params.length}`;
   }
   const pathClause = appendPathPrefix(params, pathPrefix);
-  // Name embeddings of shared folder paths cluster together and drown out
-  // real matches. Until a vision encoder is loaded, only search text segments.
-  const modalityClause = visual
-    ? `AND s.modality IN ('text', 'image', 'audio', 'video')`
-    : `AND s.modality = 'text'`;
+  // Use one observation per file and modality to keep long files from setting the baseline.
   const res = await db.query<RawRow>(
-    `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
-            s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
-            (s.embedding <=> $1::${VECTOR_SQL_TYPE}) AS dist,
-            NULL::float8 AS kw
-     FROM segments s
-     JOIN files f ON f.id = s.file_id
-     JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${driveClause} ${pathClause}
-       AND s.embedding IS NOT NULL
-       ${modalityClause}
-       AND (s.embedding <=> $1::${VECTOR_SQL_TYPE}) < $2
-     ORDER BY dist
-     LIMIT 80`,
+    `WITH similarities AS (
+       SELECT DISTINCT ON (f.path, s.modality)
+              f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
+              s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
+              1 - (s.embedding <=> $1::${VECTOR_SQL_TYPE}) AS cosine
+       FROM segments s
+       JOIN files f ON f.id = s.file_id
+       JOIN drives d ON d.id = f.drive_id
+       WHERE d.enabled ${driveClause} ${pathClause}
+         AND s.embedding IS NOT NULL
+         AND s.modality IN ('text', 'image', 'audio', 'video')
+         AND (s.embedding <=> $1::${VECTOR_SQL_TYPE}) < 'Infinity'::float8
+       ORDER BY f.path, s.modality, cosine DESC, s.id
+     ), centered AS (
+       SELECT *,
+              cosine - CASE WHEN count(*) OVER modality_group >= ${MIN_MODALITY_FILES}
+                THEN avg(cosine) OVER modality_group ELSE avg(cosine) OVER () END AS residual
+       FROM similarities
+       WINDOW modality_group AS (PARTITION BY modality)
+     ), scored AS (
+       SELECT *,
+              (residual - avg(residual) OVER ()) /
+                greatest(stddev_pop(residual) OVER (), ${MIN_STANDARD_DEVIATION}) AS z
+       FROM centered
+     ), corpus AS (
+       SELECT count(DISTINCT path) AS files FROM similarities
+     ), eligible AS (
+       SELECT scored.*,
+              CASE WHEN corpus.files < ${MIN_BASELINE_FILES} THEN cosine * 3 ELSE z END AS semantic
+       FROM scored CROSS JOIN corpus
+       WHERE CASE WHEN corpus.files < ${MIN_BASELINE_FILES}
+         THEN cosine >= ${SMALL_INDEX_COSINE_MIN}
+         ELSE cosine >= ${SEMANTIC_COSINE_MIN} AND z >= ${SEMANTIC_Z_MIN} END
+     ), best AS (
+       SELECT DISTINCT ON (path) *, NULL::float8 AS kw
+       FROM eligible
+       ORDER BY path, semantic DESC, cosine DESC, loc NULLS FIRST, segment_kind
+     )
+     SELECT * FROM best ORDER BY semantic DESC, cosine DESC, path LIMIT $2`,
     params
   );
   return res.rows;
@@ -275,7 +293,7 @@ async function keywordSearch(
   const res = await db.query<RawRow>(
     `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
             s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
-            NULL::float8 AS dist,
+            NULL::float8 AS semantic,
             ts_rank_cd(s.tsv, plainto_tsquery('simple', $1)) AS kw
      FROM segments s
      JOIN files f ON f.id = s.file_id
@@ -294,9 +312,15 @@ async function nameFallback(
   query: string,
   limit: number,
   hinted: FileKind | null,
-  pathPrefix: string | null
+  pathPrefix: string | null,
+  driveId: number | null
 ): Promise<SearchHit[]> {
   const params: unknown[] = [];
+  let driveClause = "";
+  if (driveId != null) {
+    params.push(driveId);
+    driveClause = `AND f.drive_id = $${params.length}`;
+  }
   const pathClause = appendPathPrefix(params, pathPrefix);
   const tokens = queryTokens(query);
   let nameClause = "";
@@ -316,7 +340,7 @@ async function nameFallback(
   }>(
     `SELECT f.id, f.path, f.kind, f.size, f.mtime
      FROM files f JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${pathClause} ${nameClause}
+     WHERE d.enabled ${driveClause} ${pathClause} ${nameClause}
      LIMIT 800`,
     params
   );

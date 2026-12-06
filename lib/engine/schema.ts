@@ -4,7 +4,7 @@ export const SCHEMA_VERSION = "2";
 
 export const MODEL_ID = "onnx-community/embeddinggemma-2-ONNX";
 export const MODEL_DTYPE = "q4";
-export const EXTRACTOR_REV = "2";
+export const EXTRACTOR_REV = "3";
 
 export function fingerprint(dtype = MODEL_DTYPE): string {
   return `${MODEL_ID}|${dtype}|extract-${EXTRACTOR_REV}`;

@@ -55,6 +55,10 @@ npm test               # i18n, search, engine, CLI tests
 npx floodlight --help  # same on-disk index as the desktop app
 ```
 
+Desktop video indexing requires FFmpeg. Floodlight checks your PATH and standard
+macOS Homebrew and MacPorts locations. Set `FLOODLIGHT_FFMPEG` to the executable
+path for a custom installation. Restart Floodlight after adding FFmpeg.
+
 For desktop packaging, signing, and cutting releases, see
 [RELEASING.md](./RELEASING.md).
 

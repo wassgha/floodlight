@@ -44,6 +44,9 @@ jobs:
       - name: Search tests
         run: npm run test:search
 
+      - name: Engine tests
+        run: npm run test:engine
+
       - name: Build Next.js
         run: npm run build
 

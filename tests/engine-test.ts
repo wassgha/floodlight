@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { openEngineDb } from "../lib/engine/db";
+import { openEngineDb, vecLiteral, VECTOR_SQL_TYPE } from "../lib/engine/db";
 import { addDrive, listDrives, removeDrive, setDriveEnabled } from "../lib/engine/drives";
 import { MockEmbedder, mockEmbed, queryPrompt } from "../lib/engine/embedder";
 import { decodeWav } from "../lib/engine/extract";
@@ -81,7 +81,57 @@ assert(wav!.sampleRate === 16000, "wav rate");
 assert(hintKind("in a video of the cat") === "video", "kind hint");
 assert(isInvoiceLike("invoice 2024"), "invoice-like");
 
+async function testModalityRanking() {
+  const db = await openEngineDb({ mode: "memory" });
+  try {
+    const drive = await addDrive(db, "/ranking-fixtures");
+    const embedder = new MockEmbedder();
+    embedder.mock = false;
+    const queryVector = new Float32Array(768);
+    queryVector[0] = 1;
+    embedder.embedQuery = async () => queryVector;
+
+    async function addMedia(name: string, modality: "image" | "video", cosine: number) {
+      const file = await db.query<{ id: number }>(
+        "INSERT INTO files (drive_id, path, kind, state) VALUES ($1, $2, $3, 'done') RETURNING id",
+        [drive.id, `/ranking-fixtures/${name}`, modality]
+      );
+      const vector = new Float32Array(768);
+      vector[0] = cosine;
+      vector[1] = Math.sqrt(1 - cosine ** 2);
+      await db.query(
+        `INSERT INTO segments (file_id, kind, modality, embedding)
+         VALUES ($1, $2, $3, $4::${VECTOR_SQL_TYPE})`,
+        [file.rows[0].id, modality === "video" ? "clip" : "image", modality, vecLiteral(vector)]
+      );
+    }
+
+    await addMedia("unrelated.mov", "video", 0.58);
+    const smallIndex = await hybridSearch(db, embedder, { query: "stadium" });
+    assert(smallIndex.length === 0, "small index rejects a weak cosine without a stable baseline");
+
+    await addMedia("strong-match.mov", "video", 0.74);
+    const smallIndexMatch = await hybridSearch(db, embedder, { query: "stadium" });
+    assert(smallIndexMatch[0]?.name === "strong-match.mov", "small index keeps strong video matches");
+
+    for (let i = 0; i < 20; i++) {
+      await addMedia(`photo-${i}.png`, "image", 0.8 + i % 3 * 0.01);
+      await addMedia(`movie-${i}.mov`, "video", 0.56 + i % 3 * 0.01);
+    }
+    const mixed = await hybridSearch(db, embedder, { query: "stadium" });
+    assert(mixed.length === 1 && mixed[0].name === "strong-match.mov",
+      "modality baselines keep consistently high-scoring images from burying a standout video");
+
+    const otherDrive = await addDrive(db, "/other-fixtures");
+    const scoped = await hybridSearch(db, embedder, { query: "strong-match.mov", driveId: otherDrive.id });
+    assert(scoped.length === 0, "filename fallback respects drive scope");
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  await testModalityRanking();
   const db = await openEngineDb({ mode: "memory" });
   const a = await addDrive(db, "/tmp/photos", { label: "Photos", special: "pictures" });
   assert(a.id > 0, "drive id");
@@ -121,6 +171,24 @@ async function main() {
   assert(Number(files.rows[0].n) >= 4, `indexed files, got ${files.rows[0].n}`);
   const segs = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM segments");
   assert(Number(segs.rows[0].n) >= 4, "segments exist");
+
+  const movie = await db2.query<{ id: number }>(
+    "INSERT INTO files (drive_id, path, kind, state) VALUES ($1, $2, 'video', 'done') RETURNING id",
+    [drive.id, join(root, "Capture.mov")]
+  );
+  const stadium = mockEmbed(queryPrompt("stadium"));
+  await db2.query(
+    `INSERT INTO segments (file_id, kind, modality, loc, embedding)
+     VALUES ($1, 'clip', 'video', 16, $2::${VECTOR_SQL_TYPE})`,
+    [movie.rows[0].id, vecLiteral(stadium)]
+  );
+  const restartedEmbedder = new MockEmbedder();
+  restartedEmbedder.mock = false;
+  const stadiumHits = await hybridSearch(db2, restartedEmbedder, { query: "stadium" });
+  assert(stadiumHits[0]?.name === "Capture.mov", "stored video is searchable after restart");
+  assert(stadiumHits[0].loc === 16, "video result retains the match timestamp");
+  const fallbackHits = await hybridSearch(db2, embedder, { query: "stadium" });
+  assert(fallbackHits.length === 0, "mock query vectors do not rank a semantic index");
 
   const invoiceHits = await hybridSearch(db2, embedder, { query: "invoice 2024", limit: 10 });
   assert(invoiceHits.length >= 1, "invoice search");
