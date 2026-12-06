@@ -117,7 +117,7 @@ export default function SettingsPanel({
                 <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700 dark:text-zinc-300">
                   {d.label}
                 </span>
-                <DriveIndexRing progress={d} model={index.model} size={14} />
+                <DriveIndexRing progress={d} model={index.model} drives={index.drives} size={14} />
                 <UnmountButton drive={d} />
               </li>
             ))}

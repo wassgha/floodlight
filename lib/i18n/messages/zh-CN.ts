@@ -138,6 +138,8 @@ export const zhCN: Record<MessageKey, string> = {
   "index.modelLoad": "Loading model…",
   "index.modelError": "Couldn’t load the on-device model. Name search still works.",
   "index.waiting": "Waiting for the model",
+  "index.queued": "正在等待另一个文件夹",
+  "index.queuedBehind": "正在等待 {folder}",
   "onboard.welcomeTitle": "Welcome to Floodlight",
   "onboard.welcomeBody": "Find photos, PDFs, and moments in audio and video by their content. Your files stay on this device.",
   "onboard.modelNote": "The model is about 250 MB and is downloaded once.",

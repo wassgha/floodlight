@@ -139,6 +139,8 @@ export const sv: Record<MessageKey, string> = {
   "index.modelLoad": "Läser in modell…",
   "index.modelError": "Kunde inte läsa in den lokala modellen. Namnsökning fungerar fortfarande.",
   "index.waiting": "Väntar på modellen",
+  "index.queued": "Väntar på en annan mapp",
+  "index.queuedBehind": "Väntar på {folder}",
   "onboard.welcomeTitle": "Välkommen till Floodlight",
   "onboard.welcomeBody": "Hitta foton, PDF:er och ögonblick i ljud och video utifrån deras innehåll. Dina filer stannar på den här enheten.",
   "onboard.modelNote": "Modellen är cirka 250 MB och hämtas en gång.",

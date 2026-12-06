@@ -4,6 +4,7 @@ import { Pause, Play, TriangleAlert } from "lucide-react";
 import HoverDetails from "./HoverDetails";
 import { useI18n } from "./I18nProvider";
 import type { EngineStatus } from "@/lib/engine/types";
+import { waitingIndexCopy } from "@/lib/index/waiting-copy";
 import { indexClient } from "@/lib/index/client";
 
 export default function IndexProgress({ status }: { status: EngineStatus }) {
@@ -21,11 +22,7 @@ export default function IndexProgress({ status }: { status: EngineStatus }) {
     : active?.state === "crawling" ? t("index.checking", { folder: active.label })
     : active ? t("index.processing", { folder: active.label, done: active.done, total: active.total })
     : model.status === "error" ? t("index.modelError")
-    : waiting && model.status === "loading" ? t("index.modelLoad")
-    : waiting && model.status === "downloading" ? (
-        model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: model.percent })
-      )
-    : waiting ? t("index.waiting")
+    : waiting ? waitingIndexCopy(t, model)
     : null;
 
   return (
