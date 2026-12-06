@@ -1,6 +1,8 @@
 "use client";
 
-import type { DriveProgress } from "@/lib/engine/types";
+import HoverDetails from "./HoverDetails";
+import type { DriveProgress, ModelProgress } from "@/lib/engine/types";
+import { useI18n } from "./I18nProvider";
 
 export function isLiveIndex(drive: DriveProgress | null | undefined): drive is DriveProgress {
   if (!drive) return false;
@@ -9,20 +11,6 @@ export function isLiveIndex(drive: DriveProgress | null | undefined): drive is D
     drive.state === "crawling" ||
     drive.state === "paused" ||
     drive.state === "waiting"
-  );
-}
-
-export function isModelDownloading(status: {
-  model?: { status?: string; percent?: number };
-  filesPending?: number;
-}): boolean {
-  const model = status.model;
-  if (!model) return false;
-  if (model.status === "error" || model.status === "ready") return false;
-  return (
-    model.status === "downloading" ||
-    model.status === "loading" ||
-    (model.status === "idle" && (model.percent ?? 0) === 0 && (status.filesPending ?? 0) > 0)
   );
 }
 
@@ -62,14 +50,13 @@ export function IndexRing({
       width={size}
       height={size}
       viewBox={`0 0 ${size} ${size}`}
-      className={`${crawling ? "animate-spin" : ""} ${className}`}
+      className={`${crawling ? "motion-safe:animate-spin" : ""} ${className}`}
       data-testid="index-progress"
       data-done={done}
       data-total={total}
       data-state={state}
       aria-label={label}
     >
-      <title>{label}</title>
       <circle
         cx={size / 2}
         cy={size / 2}
@@ -98,32 +85,56 @@ export function IndexRing({
 
 export function DriveIndexRing({
   progress,
-  waiting = false,
+  model,
   size = 16,
+  focusable = true,
 }: {
   progress: DriveProgress | null;
-  waiting?: boolean;
+  model?: ModelProgress;
   size?: number;
+  focusable?: boolean;
 }) {
-  if (waiting && (!progress || progress.state === "idle" || progress.state === "waiting")) {
-    return (
-      <IndexRing
-        done={0}
-        total={0}
-        state="waiting"
-        size={size}
-        className="shrink-0"
-      />
-    );
-  }
   if (!isLiveIndex(progress)) return null;
+  return <IndexRingDetails progress={progress} model={model} size={size} focusable={focusable} />;
+}
+
+function IndexRingDetails({ progress, model, size, focusable }: {
+  progress: DriveProgress;
+  model?: ModelProgress;
+  size: number;
+  focusable: boolean;
+}) {
+  const { t } = useI18n();
+  const modelDetail = model?.status === "downloading"
+    ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: model.percent })
+    : model?.status === "loading" ? t("index.modelLoad")
+    : model?.status === "error" ? t("index.modelError")
+    : null;
+  const detail = progress.state === "crawling" ? t("index.checkingFolder")
+    : progress.state === "paused" ? t("index.paused")
+    : progress.state === "waiting" ? modelDetail ?? t("index.waiting")
+    : null;
+  const hasCounts = progress.total > 0 && progress.state !== "crawling";
+
   return (
-    <IndexRing
-      done={progress.done}
-      total={progress.total}
-      state={progress.state}
-      size={size}
-      className="shrink-0"
-    />
+    <HoverDetails focusable={focusable}
+      trigger={<IndexRing done={progress.done} total={progress.total} state={progress.state} size={size} />}>
+      <div className="w-48 max-w-full space-y-2">
+        <p className="break-words font-semibold text-zinc-900 dark:text-zinc-100">{progress.label}</p>
+        {detail ? <p>{detail}</p> : null}
+        {hasCounts ? (
+          <div>
+            <p className="tabular-nums">
+              {t("index.filesProcessed", { done: progress.done, total: progress.total })}
+            </p>
+            <progress aria-label={t("index.title")} max={progress.total} value={Math.min(progress.done, progress.total)}
+              className="mt-1.5 block h-1 w-full appearance-none overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-sky-500 [&::-moz-progress-bar]:bg-sky-500" />
+          </div>
+        ) : null}
+        {modelDetail && modelDetail !== detail ? (
+          <p className="border-t border-zinc-200 pt-2 text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">{modelDetail}</p>
+        ) : null}
+      </div>
+    </HoverDetails>
   );
 }

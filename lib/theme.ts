@@ -1,7 +1,7 @@
 /** User-selected appearance. Defaults to light — does not follow the OS. */
 export type Appearance = "light" | "dark";
 
-const APPEARANCE_STORAGE_KEY = "floodlight.appearance";
+export const APPEARANCE_STORAGE_KEY = "floodlight.appearance";
 
 export function isAppearance(value: unknown): value is Appearance {
   return value === "light" || value === "dark";

@@ -16,6 +16,7 @@ const EMPTY: EngineStatus = {
   drives: [],
   filesIndexed: 0,
   filesPending: 0,
+  filesFailed: 0,
 };
 
 export function useIndexStatus(): EngineStatus {
@@ -23,10 +24,13 @@ export function useIndexStatus(): EngineStatus {
 
   useEffect(() => {
     let cancelled = false;
+    let pullTimer: number | undefined;
+    let requestId = 0;
     async function refresh() {
+      const id = ++requestId;
       try {
         const next = await indexClient.status();
-        if (cancelled) return;
+        if (cancelled || id !== requestId) return;
         setStatus((s) => {
           const inflight =
             s.model.status === "downloading" || s.model.status === "loading";
@@ -62,16 +66,17 @@ export function useIndexStatus(): EngineStatus {
           const drives = prev
             ? s.drives.map((d) => (d.driveId === event.mountId ? { ...d, ...nextDrive } : d))
             : [...s.drives, nextDrive];
-          return {
-            ...s,
-            drives,
-            filesIndexed: event.done,
-            filesPending: Math.max(0, event.total - event.done),
-          };
+          return { ...s, drives };
         });
       }
       if (event.phase === "status") {
         setStatus((s) => ({ ...s, paused: event.paused, onBattery: event.onBattery }));
+      }
+      if (pullTimer === undefined) {
+        pullTimer = window.setTimeout(() => {
+          pullTimer = undefined;
+          void refresh();
+        }, 250);
       }
     });
     const timer = window.setInterval(() => void refresh(), 4000);
@@ -79,6 +84,7 @@ export function useIndexStatus(): EngineStatus {
       cancelled = true;
       unsub();
       window.clearInterval(timer);
+      window.clearTimeout(pullTimer);
     };
   }, []);
 

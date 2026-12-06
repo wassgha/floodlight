@@ -3,6 +3,8 @@
  * possible so onnxruntime-node's prebuild matches the ABI.
  */
 import { EngineHost, dispatchHost } from "../lib/engine/host";
+import { createNodeAdapter } from "../lib/engine/fs-access";
+import type { VideoClip } from "../lib/engine/video";
 import { indexDir } from "../lib/engine/paths";
 
 type ParentPort = {
@@ -49,16 +51,28 @@ process.on("unhandledRejection", (err) => {
   console.error("[floodlight] index host rejection", err);
 });
 
-let host: EngineHost | null = null;
+let host: Promise<EngineHost> | null = null;
+let videoRequestId = 0;
+const pendingVideos = new Map<number, (clips: VideoClip[]) => void>();
 
-function ensureHost(dataDir?: string): EngineHost {
-  if (host) return host;
-  host = new EngineHost({
-    mode: "fs",
-    dataDir: dataDir || indexDir(),
+function decodeVideo(path: string): Promise<VideoClip[]> {
+  return new Promise((resolve) => {
+    const id = ++videoRequestId;
+    pendingVideos.set(id, resolve);
+    ipc.post({ type: "decode-video", id, path });
   });
-  host.onEvent((event) => {
-    ipc.post({ type: "event", event });
+}
+
+function ensureHost(dataDir?: string): Promise<EngineHost> {
+  host ??= createNodeAdapter().then((adapter) => {
+    const engine = new EngineHost({
+      mode: "fs",
+      watchFolders: true,
+      dataDir: dataDir || indexDir(),
+      adapter: { ...adapter, videoClips: decodeVideo },
+    });
+    engine.onEvent((event) => ipc.post({ type: "event", event }));
+    return engine;
   });
   return host;
 }
@@ -69,10 +83,17 @@ ipc.onMessage((raw) => {
     type?: string;
     payload?: unknown;
     dataDir?: string;
+    clips?: VideoClip[];
   };
+  if (data.type === "video-decoded" && data.id !== undefined) {
+    const resolve = pendingVideos.get(data.id);
+    pendingVideos.delete(data.id);
+    resolve?.(data.clips ?? []);
+    return;
+  }
   void (async () => {
     try {
-      const engine = ensureHost(data.dataDir);
+      const engine = await ensureHost(data.dataDir);
       const result = await dispatchHost(engine, String(data.type ?? "status"), data.payload);
       ipc.post({ type: "reply", id: data.id, ok: true, result });
     } catch (err) {

@@ -119,20 +119,28 @@ function shouldUseMockEmbedder(): boolean {
   return false;
 }
 
+const QUERY_CACHE_LIMIT = 48;
+
+interface GemmaPipeline {
+  tokenizer(input: string): Record<string, unknown>;
+  model(input: unknown): Promise<{ sentence_embedding: { data: ArrayLike<number> } }>;
+}
+
 /**
  * EmbeddingGemma 2 via transformers.js + weightlift.
  * Falls back to the mock embedder if the Hub fetch is skipped or fails.
  */
+
 export class GemmaEmbedder implements Embedder {
   ready = false;
   mock = false;
   visual = false;
   private inner: Embedder = new MockEmbedder();
   private loading: Promise<void> | null = null;
-  private pipeline: {
-    tokenizer(input: string): Record<string, unknown>;
-    model(input: unknown): Promise<{ sentence_embedding: { data: ArrayLike<number> } }>;
-  } | null = null;
+  private pipeline: GemmaPipeline | null = null;
+  private loadCpuPipeline: (() => Promise<GemmaPipeline>) | null = null;
+  private cpuFallback: Promise<GemmaPipeline> | null = null;
+  private queryCache = new Map<string, Promise<Float32Array>>();
   private processor: ReturnType<typeof EmbeddingGemma2Processor.from_pretrained> | null = null;
 
   async load(onProgress?: ProgressFn): Promise<void> {
@@ -166,10 +174,27 @@ export class GemmaEmbedder implements Embedder {
       // only). Forcing wasm is what froze the Hub download at ~4% and then
       // fell back to name embeddings.
       const nodeDevice = "cpu" as const;
+      const useVisionGpu = nodeLike && process.platform === "darwin" && process.arch === "arm64" &&
+        process.env.FLOODLIGHT_VISION_GPU !== "0";
       const models = new ModelManager({
         models: {
           gemma: transformersModel({
-            pipeline,
+            pipeline: useVisionGpu
+              ? async (_task, modelId, options) => {
+                  const loadCpu = () => pipeline("feature-extraction", modelId, options);
+                  try {
+                    const accelerated = await pipeline("feature-extraction", modelId, {
+                      ...options,
+                      device: { model: "cpu", vision_encoder: "webgpu", audio_encoder: "cpu" },
+                    });
+                    this.loadCpuPipeline = loadCpu as () => Promise<GemmaPipeline>;
+                    return accelerated;
+                  } catch (error) {
+                    console.warn("WebGPU vision unavailable; using CPU.", error);
+                    return loadCpu();
+                  }
+                }
+              : pipeline,
             task: "feature-extraction",
             modelId: MODEL_ID,
             dtype: {
@@ -284,19 +309,51 @@ export class GemmaEmbedder implements Embedder {
     return this.sentenceEmbedding(pipeline.tokenizer(text));
   }
 
-  private async sentenceEmbedding(inputs: unknown): Promise<Float32Array> {
-    const { sentence_embedding } = await this.pipeline!.model(inputs);
-    const embedding = Float32Array.from(sentence_embedding.data);
-    if (embedding.length !== VECTOR_DIMS || !embedding.every(Number.isFinite)) {
-      throw new Error("Invalid EmbeddingGemma sentence embedding");
+  private async sentenceEmbedding(inputs: unknown, vision = false): Promise<Float32Array> {
+    const run = async (pipeline: GemmaPipeline) => {
+      const { sentence_embedding } = await pipeline.model(inputs);
+      const embedding = Float32Array.from(sentence_embedding.data);
+      if (embedding.length !== VECTOR_DIMS || !embedding.every(Number.isFinite)) {
+        throw new Error("Invalid EmbeddingGemma sentence embedding");
+      }
+      return embedding;
+    };
+    try {
+      const active = vision && this.cpuFallback ? await this.cpuFallback : this.pipeline!;
+      return await run(active);
+    } catch (error) {
+      if (!vision || !this.loadCpuPipeline) throw error;
+      if (!this.cpuFallback) {
+        console.warn("WebGPU vision failed during inference; switching to CPU.", error);
+        this.cpuFallback = this.loadCpuPipeline().then((pipeline) => {
+          this.pipeline = pipeline;
+          this.loadCpuPipeline = null;
+          return pipeline;
+        });
+      }
+      return run(await this.cpuFallback);
     }
-    return embedding;
   }
 
   async embedQuery(text: string): Promise<Float32Array> {
     await this.load();
     if (this.mock) return this.inner.embedQuery(text);
-    return this.runText(queryPrompt(text));
+    // Overlay, folder filters, and repeated queries can share the same inference.
+    const cached = this.queryCache.get(text);
+    if (cached) {
+      this.queryCache.delete(text);
+      this.queryCache.set(text, cached);
+      return cached;
+    }
+    const pending = this.runText(queryPrompt(text)).catch((error) => {
+      if (this.queryCache.get(text) === pending) this.queryCache.delete(text);
+      throw error;
+    });
+    this.queryCache.set(text, pending);
+    if (this.queryCache.size > QUERY_CACHE_LIMIT) {
+      this.queryCache.delete(this.queryCache.keys().next().value!);
+    }
+    return pending;
   }
 
   async embedText(text: string): Promise<Float32Array> {
@@ -327,7 +384,7 @@ export class GemmaEmbedder implements Embedder {
       return null;
     }
     const processor = await this.mediaProcessor();
-    const embedding = await this.sentenceEmbedding(await processor(null, image));
+    const embedding = await this.sentenceEmbedding(await processor(null, image), true);
     this.visual = true;
     return embedding;
   }
@@ -346,7 +403,8 @@ export class GemmaEmbedder implements Embedder {
     const images = await Promise.all(frames.map((frame) => this.decodeImage(frame)));
     const processor = await this.mediaProcessor();
     const embedding = await this.sentenceEmbedding(
-      await processor(null, null, null, new RawVideo(images, images.length / VIDEO_FPS))
+      await processor(null, null, null, new RawVideo(images, images.length / VIDEO_FPS)),
+      true
     );
     this.visual = true;
     return embedding;

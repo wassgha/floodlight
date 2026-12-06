@@ -1,13 +1,15 @@
 import { app, ipcMain, powerMonitor } from "electron";
 import { execFileSync, fork, type ChildProcess } from "node:child_process";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
+import { decodeDesktopVideo } from "./video-decoder";
 import { indexDir } from "../lib/engine/paths";
 
 let child: ChildProcess | null = null;
 let nextId = 1;
 let crashCount = 0;
 let useMockEmbedder = false;
+let useCpuVision = false;
 let cooldownUntil = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let stopping = false;
@@ -33,35 +35,38 @@ function hostScript(): string {
 function nodePath(): string {
   const appPath = app.getAppPath();
   const unpacked = appPath.replace(/app\.asar$/, "app.asar.unpacked");
-  return [join(appPath, "node_modules"), join(unpacked, "node_modules"), process.env.NODE_PATH]
+  return [
+    join(unpacked, "node_modules"),
+    join(appPath, "node_modules"),
+    app.isPackaged ? join(process.resourcesPath, "node", "node_modules") : undefined,
+    process.env.NODE_PATH,
+  ]
     .filter((p): p is string => Boolean(p))
     .join(delimiter);
 }
 
-/**
- * onnxruntime-node ships prebuilds for Node, not Electron. Loading them in
- * `ELECTRON_RUN_AS_NODE` aborts right after the session is created (model
- * hits 100% then the host dies with no exit code). Prefer a real Node binary
- * in unpackaged `electron:dev`.
- */
+/** ONNX inference uses stock Node because Electron-as-Node can abort in native kernels. */
 function workerExec(): { execPath: string; electronAsNode: boolean } {
   const override = process.env.FLOODLIGHT_NODE;
   if (override && existsSync(override)) {
     return { execPath: override, electronAsNode: /electron/i.test(override) };
   }
-  if (!app.isPackaged) {
-    try {
-      const resolved = execFileSync("/usr/bin/env", ["node", "-p", "process.execPath"], {
-        encoding: "utf8",
-        env: process.env,
-        timeout: 4000,
-      }).trim();
-      if (resolved && existsSync(resolved) && !/Electron\.app|\.Electron\//i.test(resolved)) {
-        return { execPath: resolved, electronAsNode: false };
-      }
-    } catch {
-      // Fall through to Electron's binary.
+  if (app.isPackaged) {
+    const bundled = join(process.resourcesPath, "node", process.platform === "win32" ? "node.exe" : "node");
+    if (!existsSync(bundled)) throw new Error("The packaged index worker runtime is missing");
+    return { execPath: bundled, electronAsNode: false };
+  }
+  try {
+    const resolved = execFileSync("node", ["-p", "process.execPath"], {
+      encoding: "utf8",
+      env: process.env,
+      timeout: 4000,
+    }).trim();
+    if (resolved && existsSync(resolved) && !/Electron\.app|\.Electron\//i.test(resolved)) {
+      return { execPath: resolved, electronAsNode: false };
     }
+  } catch {
+    // Fall through to Electron's binary for development without Node on PATH.
   }
   return { execPath: process.execPath, electronAsNode: true };
 }
@@ -81,7 +86,15 @@ function attach(proc: ChildProcess): void {
       result?: unknown;
       error?: string;
       event?: unknown;
+      path?: string;
     };
+    if (data.type === "decode-video" && typeof data.path === "string" && typeof data.id === "number") {
+      const { path, id } = data;
+      void decodeDesktopVideo(path).catch(() => []).then((clips) => {
+        if (proc.connected) proc.send({ type: "video-decoded", id, clips }, () => {});
+      });
+      return;
+    }
     if (data.type === "event") {
       for (const contents of eventSubscribers) {
         if (contents.isDestroyed()) {
@@ -119,9 +132,13 @@ function attach(proc: ChildProcess): void {
     }
     if (stopping || code === 0) return;
     crashCount += 1;
-    // A native abort after "model ready" will never succeed on retry with the
-    // same Electron ABI. Stay up on name embeddings instead of re-downloading.
-    useMockEmbedder = true;
+    // Native device failures can terminate the host before JS can catch them.
+    if (process.platform === "darwin" && process.arch === "arm64" &&
+        process.env.FLOODLIGHT_VISION_GPU !== "0" && !useCpuVision) {
+      useCpuVision = true;
+    } else {
+      useMockEmbedder = true;
+    }
     const delay = Math.min(8_000, 1000 * crashCount);
     cooldownUntil = Date.now() + delay;
     if (crashCount >= 5) {
@@ -129,7 +146,7 @@ function attach(proc: ChildProcess): void {
       return;
     }
     if (restartTimer) clearTimeout(restartTimer);
-    console.warn(`[floodlight] restarting index host in ${delay}ms (name embeddings)`);
+    console.warn(`[floodlight] restarting index host in ${delay}ms (${useMockEmbedder ? "filename search" : "CPU inference"})`);
     restartTimer = setTimeout(() => {
       restartTimer = null;
       try {
@@ -159,13 +176,14 @@ function spawnHost(): ChildProcess | null {
   delete env.ELECTRON_RUN_AS_NODE;
   if (worker.electronAsNode) env.ELECTRON_RUN_AS_NODE = "1";
   if (useMockEmbedder) env.FLOODLIGHT_EMBED = "mock";
+  if (useCpuVision) env.FLOODLIGHT_VISION_GPU = "0";
   const proc = fork(script, [], {
     execPath: worker.execPath,
     execArgv: [],
     env,
-    cwd: app.getAppPath(),
+    cwd: app.isPackaged ? dirname(script) : app.getAppPath(),
     stdio: ["pipe", "pipe", "pipe", "ipc"],
-    serialization: "json",
+    serialization: "advanced",
   });
   child = proc;
   attach(proc);

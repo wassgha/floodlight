@@ -73,6 +73,7 @@ export interface SearchOptions {
 
 export interface DriveProgress {
   driveId: number;
+  enabled?: boolean;
   label: string;
   path: string;
   done: number;
@@ -122,7 +123,9 @@ export interface EngineStatus {
   model: ModelProgress;
   drives: DriveProgress[];
   filesIndexed: number;
+  filesTotal?: number;
   filesPending: number;
+  filesFailed: number;
 }
 
 export interface KindCounts {

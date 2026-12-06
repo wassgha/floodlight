@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import { Analytics } from "@vercel/analytics/next";
+import { APPEARANCE_STORAGE_KEY } from "@/lib/theme";
 import { buildLocaleBootScript } from "@/lib/i18n";
 import "./globals.css";
 
@@ -66,7 +67,18 @@ export const metadata: Metadata = {
   },
 };
 
-const appearanceBootScript = `(function(){try{if(localStorage.getItem("floodlight.appearance")==="dark")document.documentElement.classList.add("dark")}catch(e){}})();`;
+const appearanceBootScript = `(function(){
+  const key = ${JSON.stringify(APPEARANCE_STORAGE_KEY)};
+  function sync() {
+    try {
+      document.documentElement.classList.toggle("dark", localStorage.getItem(key) === "dark");
+    } catch {}
+  }
+  sync();
+  window.addEventListener("storage", function(event) {
+    if (event.key === key || event.key === null) sync();
+  });
+})();`;
 const localeBootScript = buildLocaleBootScript();
 
 export default function RootLayout({
@@ -81,9 +93,8 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <Script
+        <script
           id="appearance-boot"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{ __html: appearanceBootScript }}
         />
         <Script

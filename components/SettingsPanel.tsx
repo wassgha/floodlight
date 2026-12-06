@@ -1,6 +1,6 @@
 "use client";
 
-import { Bug, ExternalLink, HomeIcon, Moon, Pause, Play, Sun, Trash2 } from "lucide-react";
+import { Bug, ExternalLink, HomeIcon, Moon, Pause, Play, Sun } from "lucide-react";
 import {
   DiscordIcon,
   DISCORD_INVITE_URL,
@@ -19,6 +19,7 @@ import {
   UI_LOCALE_META,
   isUiLocalePreference,
 } from "@/lib/i18n";
+import UnmountButton from "./UnmountButton";
 import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
@@ -152,15 +153,8 @@ export default function SettingsPanel({
                 <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700 dark:text-zinc-300">
                   {d.label}
                 </span>
-                <DriveIndexRing progress={d} size={14} />
-                <button
-                  type="button"
-                  title={t("common.remove")}
-                  onClick={() => void indexClient.removeDrive(d.driveId)}
-                  className="rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                >
-                  <Trash2 size={12} />
-                </button>
+                <DriveIndexRing progress={d} model={index.model} size={14} />
+                <UnmountButton drive={d} />
               </li>
             ))}
           </ul>
@@ -171,14 +165,6 @@ export default function SettingsPanel({
             onClick={async () => {
               const res = await getFileSource()?.pickFolder();
               if (res?.ok) {
-                if (res.files?.length) {
-                  const { rememberWebFolder } = await import("@/lib/files/web-folder");
-                  rememberWebFolder({
-                    path: res.path,
-                    name: res.name,
-                    files: res.files,
-                  });
-                }
                 await indexClient.addDrive(res.path, {
                   label: res.name,
                   files: res.files,

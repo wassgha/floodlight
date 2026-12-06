@@ -79,13 +79,25 @@ export function rememberFile(path: string, file: File): string {
 }
 
 export function rememberWebFolder(folder: PickedWebFolder): void {
-  const map = fileMaps.get(folder.path) ?? new Map<string, File>();
+  for (const [path, url] of previewUrls) {
+    if (!path.startsWith(`${folder.path}/`)) continue;
+    URL.revokeObjectURL(url);
+    previewUrls.delete(path);
+  }
+  fileMaps.set(folder.path, new Map());
   for (const file of folder.files) {
     const rel = relativePathOf(file, folder.path);
-    map.set(rel, file);
     rememberFile(`${folder.path}/${rel}`, file);
   }
-  fileMaps.set(folder.path, map);
+}
+
+export function filesForWebFolder(path: string): File[] | undefined {
+  const root = rootOf(path);
+  const files = fileMaps.get(root);
+  if (!files) return undefined;
+  if (path === root) return [...files.values()];
+  const prefix = path.slice(root.length + 1) + "/";
+  return [...files].filter(([relative]) => relative.startsWith(prefix)).map(([, file]) => file);
 }
 
 export function previewUrlFor(path: string): string | null {
@@ -111,10 +123,10 @@ export async function resolvePreviewUrl(path: string): Promise<string | null> {
   return null;
 }
 
-export async function openRememberedFile(path: string): Promise<boolean> {
+export async function openRememberedFile(path: string, pdfPage?: number): Promise<boolean> {
   const url = await resolvePreviewUrl(path);
   if (!url || typeof window === "undefined") return false;
-  window.open(url, "_blank", "noopener,noreferrer");
+  window.open(pdfPage != null ? `${url}#page=${pdfPage}` : url, "_blank", "noopener,noreferrer");
   return true;
 }
 

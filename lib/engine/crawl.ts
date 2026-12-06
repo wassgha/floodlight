@@ -27,7 +27,7 @@ const ETA_SEC: Record<string, number> = {
 export async function crawlDrive(
   adapter: FsAdapter,
   root: string,
-  options: { maxFiles?: number } = {}
+  options: { maxFiles?: number; onUnreadable?: (path: string) => void } = {}
 ): Promise<CrawledFile[]> {
   const out: CrawledFile[] = [];
   const max = options.maxFiles ?? 500_000;
@@ -39,6 +39,7 @@ export async function crawlDrive(
     try {
       entries = await adapter.list(abs);
     } catch {
+      options.onUnreadable?.(abs);
       continue;
     }
     for (const entry of entries) {

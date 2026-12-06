@@ -1,3 +1,4 @@
+import { shortenHomePath } from "../hooks/useDisplayPath";
 import { rankMatches, scoreMatch } from "../lib/search/match";
 import { formatTime } from "../lib/search/format";
 import { formatBytes, kindFromExtension, kindLabelKey, classifyKind } from "../lib/files/kinds";
@@ -44,5 +45,9 @@ assert(ranked.every((h) => h.score > 0), "positive scores");
 
 const empty = rankMatches(files, "   ");
 assert(empty.length === 0, "blank query");
+
+assert(shortenHomePath("/Users/alex/Desktop/photo.png", "/Users/alex") === "~/Desktop/photo.png", "home prefix abbreviated");
+assert(shortenHomePath("/Users/alexander/Desktop", "/Users/alex") === "/Users/alexander/Desktop", "sibling homes unchanged");
+assert(shortenHomePath("c:/Users/Alex/photo.png", "C:\\Users\\alex", true) === "~/photo.png", "Windows separators and case normalized");
 
 console.log("search tests passed");

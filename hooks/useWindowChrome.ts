@@ -1,25 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 export interface WindowChrome {
   /** The native title bar is hidden — the page must supply its own drag region. */
   draggable: boolean;
-  /** Leave room at the top-left for the macOS traffic lights (hidden when unfocused or full screen). */
+  /** Leave room at the top-left for the macOS traffic lights (hidden in full screen). */
   trafficLights: boolean;
 }
-
-function subscribeFocus(onChange: () => void) {
-  window.addEventListener("focus", onChange);
-  window.addEventListener("blur", onChange);
-  return () => {
-    window.removeEventListener("focus", onChange);
-    window.removeEventListener("blur", onChange);
-  };
-}
-
-const isFocused = () => document.hasFocus();
-const isFocusedOnServer = () => true;
 
 /**
  * Describes how much window chrome the page is responsible for drawing. In a
@@ -28,7 +16,6 @@ const isFocusedOnServer = () => true;
  */
 export function useWindowChrome(): WindowChrome {
   const [fullScreen, setFullScreen] = useState(false);
-  const focused = useSyncExternalStore(subscribeFocus, isFocused, isFocusedOnServer);
 
   useEffect(() => {
     const desktop = window.floodlightDesktop;
@@ -50,5 +37,5 @@ export function useWindowChrome(): WindowChrome {
   const draggable =
     typeof window !== "undefined" && window.floodlightDesktop?.platform === "darwin";
 
-  return { draggable, trafficLights: draggable && focused && !fullScreen };
+  return { draggable, trafficLights: draggable && !fullScreen };
 }

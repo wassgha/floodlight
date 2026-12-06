@@ -1,8 +1,9 @@
 "use client";
 
+import { decodeVideo } from "@/lib/files/video-decoder";
 import type { ListedEntry } from "@/lib/engine/list-path";
 import type { EngineEvent, EngineStatus, KindCounts, SearchHit } from "@/lib/engine/types";
-import type { DriveSpecial } from "@/lib/engine/types";
+import type { DriveRow, DriveSpecial } from "@/lib/engine/types";
 import type { IndexBridge, IndexRequestType } from "./protocol";
 import { relativePathsOf, type PickedWebFolder } from "@/lib/files/web-folder";
 
@@ -61,8 +62,17 @@ async function connect(): Promise<IndexBridge> {
         result?: unknown;
         error?: string;
         event?: EngineEvent;
+        file?: File;
       };
       if (!data || typeof data !== "object") return;
+      if (data.type === "decode-video" && typeof data.id === "number" && data.file instanceof File) {
+        const { file, id } = data;
+        void decodeVideo(file).catch(() => []).then((clips) => {
+          const transfers = clips.flatMap((clip) => clip.frames.map((frame) => frame.buffer as ArrayBuffer));
+          worker.postMessage({ type: "video-decoded", id, clips }, transfers);
+        });
+        return;
+      }
       if (data.type === "event" && data.event) {
         emit(data.event);
         return;
@@ -114,6 +124,7 @@ function stubBridge(): IndexBridge {
           drives: [],
           filesIndexed: 0,
           filesPending: 0,
+          filesFailed: 0,
         };
       }
       return null;
@@ -151,7 +162,7 @@ export const indexClient = {
     path: string,
     opts?: { label?: string; special?: DriveSpecial; files?: File[] }
   ) =>
-    indexInvoke("addDrive", {
+    indexInvoke<DriveRow>("addDrive", {
       path,
       ...opts,
       relativePaths: relativePathsOf(opts?.files, path),
@@ -162,7 +173,7 @@ export const indexClient = {
   startIndex: (driveId?: number) => indexInvoke("index", { driveId }),
   pause: () => indexInvoke("pause"),
   resume: () => indexInvoke("resume"),
-  previewCounts: (path: string) => indexInvoke<KindCounts>("previewCounts", { path }),
+  previewCounts: (path: string, files?: File[]) => indexInvoke<KindCounts>("previewCounts", { path, files, relativePaths: relativePathsOf(files, path) }),
   onboard: (payload: {
     drives: Array<{
       path: string;

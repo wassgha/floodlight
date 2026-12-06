@@ -9,6 +9,7 @@ import {
   VIDEO_FPS,
   VIDEO_MAX_FRAMES,
 } from "./constants";
+import type { VideoClip } from "./video";
 import type { Embedder } from "./embedder";
 import type { FileBytes, FsAdapter } from "./fs-access";
 import type { SegmentInput } from "./types";
@@ -35,27 +36,17 @@ export function indexOrder(kind: FileKind): number {
   return i < 0 ? 99 : i;
 }
 
-async function nameSegment(
-  fileName: string,
-  path: string,
-  embedder: Embedder
-): Promise<SegmentInput> {
+function nameSegment(fileName: string, path: string): SegmentInput {
   const stem = fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
-  const body = `${stem} ${fileName} ${path}`;
-  let embedding: Float32Array | null = null;
-  try {
-    embedding = await embedder.embedText(body);
-  } catch {
-    embedding = null;
-  }
+
   return {
     kind: "name",
     modality: "none",
     loc: null,
     locEnd: null,
     excerpt: fileName,
-    body,
-    embedding,
+    body: `${stem} ${fileName} ${path}`,
+    embedding: null,
   };
 }
 
@@ -65,7 +56,7 @@ export async function extractFile(
   embedder: Embedder,
   options: { continueFrom?: number } = {}
 ): Promise<ExtractResult> {
-  const segments: SegmentInput[] = [await nameSegment(file.name, file.path, embedder)];
+  const segments: SegmentInput[] = [nameSegment(file.name, file.path)];
   try {
     if (file.kind === "image" || file.kind === "screenshot") {
       const data = await adapter.read(file.path);
@@ -93,7 +84,7 @@ export async function extractFile(
       return extractAudio(adapter, file, embedder, segments);
     }
     if (file.kind === "video") {
-      return await extractVideo(file, embedder, segments);
+      return await extractVideo(adapter, file, embedder, segments);
     }
     return { segments, state: "skipped", detail: "kind", info: {} };
   } catch (err) {
@@ -287,15 +278,19 @@ async function extractAudio(
 }
 
 async function extractVideo(
+  adapter: FsAdapter,
   file: { path: string; name: string },
   embedder: Embedder,
   segments: SegmentInput[]
 ): Promise<ExtractResult> {
   const ffmpeg = await findFfmpeg();
-  if (!ffmpeg) {
+  if (!ffmpeg && !adapter.videoClips) {
     return { segments, state: "failed", detail: "no-decoder", info: {} };
   }
-  const clips = await extractVideoClips(ffmpeg, file.path);
+  // Chromium handles common playback formats. FFmpeg covers additional codecs
+  // when available and remains the decoder for the standalone CLI.
+  let clips = await adapter.videoClips?.(file.path).catch(() => []) ?? [];
+  if (clips.length === 0 && ffmpeg) clips = await extractVideoClips(ffmpeg, file.path);
   let clipCount = 0;
   for (const clip of clips) {
     const embedding = await embedder.embedVideoFrames(clip.frames);
@@ -453,12 +448,6 @@ function resampleLinear(
     out[i] = input[lo] * (1 - t) + input[hi] * t;
   }
   return out;
-}
-
-interface VideoClip {
-  start: number;
-  end: number;
-  frames: Uint8Array[];
 }
 
 async function extractVideoClips(ffmpeg: string, filePath: string): Promise<VideoClip[]> {

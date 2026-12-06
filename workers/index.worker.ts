@@ -7,12 +7,25 @@ import {
   type DirectoryHandleLike,
   type FsAdapter,
 } from "@/lib/engine/fs-access";
+import type { VideoClip } from "@/lib/engine/video";
 import { indexedDbAvailable } from "@/lib/storage/idb-available";
 
 const handles = new Map<string, DirectoryHandleLike>();
 const fileMaps = new Map<string, Map<string, File>>();
 
+let videoRequestId = 0;
+const pendingVideos = new Map<number, (clips: VideoClip[]) => void>();
+
 const adapter: FsAdapter = {
+  async videoClips(path) {
+    const file = await adapterFor(path)?.getFile?.(path);
+    if (!file) return [];
+    return new Promise((resolve) => {
+      const id = ++videoRequestId;
+      pendingVideos.set(id, resolve);
+      postMessage({ type: "decode-video", id, file });
+    });
+  },
   async list(dirPath) {
     const inner = adapterFor(dirPath);
     return inner ? inner.list(dirPath) : [];
@@ -28,25 +41,23 @@ const adapter: FsAdapter = {
   },
 };
 
-function rootKeyOf(path: string): string {
-  return path.split("/")[0] ?? path;
-}
-
 function adapterFor(path: string): FsAdapter | null {
-  const key = rootKeyOf(path);
-  const files = fileMaps.get(path) ?? fileMaps.get(key);
-  if (files) {
-    const root = fileMaps.has(path) ? path : key;
-    return createFileMapAdapter(files, root);
+  // A browser folder selected for indexing can itself be a nested folder.
+  let root = path;
+  while (root) {
+    const files = fileMaps.get(root);
+    if (files) return createFileMapAdapter(files, root);
+    const handle = handles.get(root);
+    if (handle) return createHandleAdapter(handle, root);
+    const slash = root.lastIndexOf("/");
+    if (slash < 0) break;
+    root = root.slice(0, slash);
   }
-  const handle = handles.get(path) ?? handles.get(key);
-  if (!handle) return null;
-  const rootKey = handles.has(path) ? path : key;
-  return createHandleAdapter(handle, rootKey);
+  return null;
 }
 
 function registerFiles(root: string, files: File[], relativePaths?: string[]): void {
-  const map = fileMaps.get(root) ?? new Map<string, File>();
+  const map = new Map<string, File>();
   files.forEach((file, i) => {
     let rel =
       relativePaths?.[i] ||
@@ -103,11 +114,18 @@ async function getHost(): Promise<EngineHost> {
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const { id, type, payload } = event.data as {
+  const { id, type, payload, clips } = event.data as {
     id: number;
     type: string;
     payload?: Record<string, unknown>;
+    clips?: VideoClip[];
   };
+  if (type === "video-decoded") {
+    const resolve = pendingVideos.get(id);
+    pendingVideos.delete(id);
+    resolve?.(clips ?? []);
+    return;
+  }
   try {
     registerPayload(payload);
     const result = await dispatchHost(await getHost(), type, payload);

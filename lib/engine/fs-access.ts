@@ -1,3 +1,6 @@
+import { SKIP_DIRS } from "./constants";
+import type { VideoClip } from "./video";
+
 /**
  * Filesystem adapters so the crawler/indexer share one code path
  * between Node (desktop, CLI) and the browser (directory handles).
@@ -24,6 +27,9 @@ export interface FsAdapter {
   list(dirPath: string): Promise<ListedEntry[]>;
   read(filePath: string, maxBytes?: number): Promise<FileBytes>;
   exists(path: string): Promise<boolean>;
+  videoClips?(path: string): Promise<VideoClip[]>;
+  getFile?(path: string): Promise<File>;
+  watch?(path: string, onChange: () => void): () => void;
 }
 
 export function isHiddenName(name: string): boolean {
@@ -36,7 +42,29 @@ export function isHiddenName(name: string): boolean {
 export async function createNodeAdapter(): Promise<FsAdapter> {
   const fs = await import("node:fs/promises");
   const pathMod = await import("node:path");
+  const { watch } = await import("node:fs");
+  const { appDataRoot } = await import("./paths");
+  const dataRoot = pathMod.resolve(appDataRoot());
   return {
+    watch(root, onChange) {
+      const watcher = watch(root, { recursive: true, persistent: false }, (_event, name) => {
+        if (name) {
+          const absolute = pathMod.resolve(root, name);
+          if (absolute === dataRoot || absolute.startsWith(dataRoot + pathMod.sep)) return;
+          if (name.split(pathMod.sep).some((part) => isHiddenName(part) || SKIP_DIRS.has(part))) return;
+        }
+        onChange();
+      });
+      // Recover from lost events by rescanning periodically until the drive is removed.
+      let fallback: ReturnType<typeof setInterval> | undefined;
+      watcher.on("error", () => {
+        if (!fallback) fallback = setInterval(onChange, 60_000);
+      });
+      return () => {
+        watcher.close();
+        if (fallback) clearInterval(fallback);
+      };
+    },
     async list(dirPath) {
       const names = await fs.readdir(dirPath);
       const out: ListedEntry[] = [];
@@ -131,6 +159,12 @@ export function createHandleAdapter(
     return dir;
   }
 
+  async function getFile(path: string): Promise<File> {
+    const handle = await walk(path);
+    if (!handle || !("getFile" in handle)) throw new Error(`Not a file: ${path}`);
+    return handle.getFile();
+  }
+
   return {
     async list(dirPath) {
       const handle = (await walk(dirPath)) as DirectoryHandleLike | null;
@@ -164,12 +198,9 @@ export function createHandleAdapter(
       }
       return out;
     },
+    getFile,
     async read(filePath) {
-      const handle = await walk(filePath);
-      if (!handle || !("getFile" in handle)) {
-        throw new Error(`Not a file: ${filePath}`);
-      }
-      const file = await (handle as FileHandleLike).getFile();
+      const file = await getFile(filePath);
       const buf = new Uint8Array(await file.arrayBuffer());
       return { bytes: buf, size: file.size, mtime: file.lastModified };
     },
@@ -190,6 +221,13 @@ export function createFileMapAdapter(
       ? dirPath.slice(rootKey.length + 1)
       : dirPath;
     return rest ? `${rest}/` : "";
+  }
+
+  async function getFile(filePath: string): Promise<File> {
+    const rel = filePath.startsWith(`${rootKey}/`) ? filePath.slice(rootKey.length + 1) : filePath;
+    const file = files.get(rel) ?? files.get(filePath);
+    if (!file) throw new Error(`Not a file: ${filePath}`);
+    return file;
   }
 
   return {
@@ -233,12 +271,9 @@ export function createFileMapAdapter(
       }
       return out;
     },
+    getFile,
     async read(filePath) {
-      const rel = filePath.startsWith(`${rootKey}/`)
-        ? filePath.slice(rootKey.length + 1)
-        : filePath;
-      const file = files.get(rel) ?? files.get(filePath);
-      if (!file) throw new Error(`Not a file: ${filePath}`);
+      const file = await getFile(filePath);
       const buf = new Uint8Array(await file.arrayBuffer());
       return { bytes: buf, size: file.size, mtime: file.lastModified };
     },

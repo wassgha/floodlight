@@ -30,7 +30,7 @@ export interface FileSource {
   special(name: SpecialFolder): Promise<FsResult<{ path: string }>>;
   list(dirPath: string): Promise<FsResult<{ entries: FileEntry[]; path: string }>>;
   parent(filePath: string): Promise<FsResult<{ path: string | null }>>;
-  open(filePath: string): Promise<FsResult>;
+  open(filePath: string, pdfPage?: number): Promise<FsResult>;
   reveal(filePath: string): Promise<FsResult>;
-  pickFolder(): Promise<FsResult<{ path: string; name: string; files?: File[] }>>;
+  pickFolder(defaultPath?: string): Promise<FsResult<{ path: string; name: string; files?: File[] }>>;
 }

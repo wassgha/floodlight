@@ -49,10 +49,12 @@ function desktopSource(): FileSource {
       if (!res.ok) return res;
       return { ok: true, path: typeof res.path === "string" ? res.path : null };
     },
-    open: (filePath) => fs.open(filePath),
+    open: (filePath, pdfPage) => pdfPage != null && window.floodlightDesktop?.openAt
+      ? window.floodlightDesktop.openAt(filePath, pdfPage)
+      : fs.open(filePath),
     reveal: (filePath) => fs.reveal(filePath),
-    async pickFolder() {
-      const res = await fs.pickFolder();
+    async pickFolder(defaultPath) {
+      const res = await fs.pickFolder(defaultPath);
       if (!res.ok) return res;
       return {
         ok: true,
@@ -188,9 +190,9 @@ function browserSource(): FileSource {
       if (slash <= 0) return { ok: true, path: null };
       return { ok: true, path: filePath.slice(0, slash) };
     },
-    async open(filePath) {
+    async open(filePath, pdfPage) {
       const { openRememberedFile } = await import("./web-folder");
-      if (await openRememberedFile(filePath)) return { ok: true };
+      if (await openRememberedFile(filePath, pdfPage)) return { ok: true };
       return { ok: false, code: "unsupported" };
     },
     async reveal() {
@@ -199,10 +201,9 @@ function browserSource(): FileSource {
     async pickFolder() {
       // Chrome's showDirectoryPicker refuses Desktop/Downloads/Documents
       // ("contains system files"); webkitdirectory can open those folders.
-      const { pickWebFolder, rememberWebFolder } = await import("./web-folder");
+      const { pickWebFolder } = await import("./web-folder");
       const folder = await pickWebFolder();
       if (!folder) return { ok: false, code: "cancelled" };
-      rememberWebFolder(folder);
       return { ok: true, path: folder.path, name: folder.name, files: folder.files };
     },
   };

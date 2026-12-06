@@ -109,17 +109,16 @@
       "!node_modules/@vercel/**"
     ],
     "asar": true,
+    "beforePack": "./scripts/package-node.mjs",
+    "extraResources": [
+      {
+        "from": "build/.node-runtime/${os}/${arch}",
+        "to": "node"
+      }
+    ],
     "asarUnpack": [
       "electron-dist/index-host.js",
-      "node_modules/@electric-sql/**",
-      "node_modules/@huggingface/**",
-      "node_modules/@modelcontextprotocol/**",
-      "node_modules/onnxruntime-web/**",
-      "node_modules/onnxruntime-node/**",
-      "node_modules/onnxruntime-common/**",
-      "node_modules/pdfjs-dist/**",
-      "node_modules/weightlift/**",
-      "node_modules/mammoth/**"
+      "node_modules/**/*"
     ],
     "forceCodeSigning": false,
     "mac": {

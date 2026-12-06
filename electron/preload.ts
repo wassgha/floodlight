@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
+import type { SearchContext, SearchFolder } from "../types/floodlight-desktop";
+
 type FsResult = { ok: boolean; code?: string; detail?: string; [key: string]: unknown };
 
 const fs = {
@@ -8,7 +10,8 @@ const fs = {
   parent: (filePath: string): Promise<FsResult> => ipcRenderer.invoke("fs:parent", filePath),
   open: (filePath: string): Promise<FsResult> => ipcRenderer.invoke("fs:open", filePath),
   reveal: (filePath: string): Promise<FsResult> => ipcRenderer.invoke("fs:reveal", filePath),
-  pickFolder: (): Promise<FsResult> => ipcRenderer.invoke("fs:pick-folder"),
+  pickFolder: (defaultPath?: string): Promise<FsResult> => ipcRenderer.invoke("fs:pick-folder", defaultPath),
+  volumeName: (): Promise<string | null> => ipcRenderer.invoke("fs:volume-name"),
 };
 
 contextBridge.exposeInMainWorld("floodlightDesktop", {
@@ -50,9 +53,12 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
   hideSearch: () => {
     ipcRenderer.send("search:hide");
   },
-  showSearch: () => {
-    ipcRenderer.send("search:show");
+  showSearch: (startInFolder = false) => {
+    ipcRenderer.send("search:show", startInFolder);
   },
+  resizeSearch: (height: number) => ipcRenderer.send("search:resize", height),
+  setSearchFolder: (folder: SearchFolder | null) => ipcRenderer.send("search:set-folder", folder),
+  getSearchContext: (): Promise<SearchContext> => ipcRenderer.invoke("search:get-context"),
   openSettings: () => {
     ipcRenderer.send("window:settings");
   },
@@ -91,6 +97,6 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
       };
     },
   },
-  openAt: (filePath: string, seconds: number): Promise<FsResult> =>
-    ipcRenderer.invoke("fs:open-at", filePath, seconds),
+  openAt: (filePath: string, location: number): Promise<FsResult> =>
+    ipcRenderer.invoke("fs:open-at", filePath, location),
 });

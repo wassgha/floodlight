@@ -233,19 +233,20 @@ async function vectorSearch(
   const pathClause = appendPathPrefix(params, pathPrefix);
   // Use one observation per file and modality to keep long files from setting the baseline.
   const res = await db.query<RawRow>(
-    `WITH similarities AS (
+    `WITH nearest AS (
        SELECT DISTINCT ON (f.path, s.modality)
-              f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
-              s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
-              1 - (s.embedding <=> $1::${VECTOR_SQL_TYPE}) AS cosine
+              f.path, s.id AS segment_id, s.modality, s.loc, s.kind AS segment_kind,
+              (s.embedding <=> $1::${VECTOR_SQL_TYPE}) AS distance
        FROM segments s
        JOIN files f ON f.id = s.file_id
        JOIN drives d ON d.id = f.drive_id
        WHERE d.enabled ${driveClause} ${pathClause}
          AND s.embedding IS NOT NULL
          AND s.modality IN ('text', 'image', 'audio', 'video')
-         AND (s.embedding <=> $1::${VECTOR_SQL_TYPE}) < 'Infinity'::float8
-       ORDER BY f.path, s.modality, cosine DESC, s.id
+       ORDER BY f.path, s.modality, distance, s.id
+     ), similarities AS MATERIALIZED (
+       SELECT *, 1 - distance AS cosine
+       FROM nearest WHERE distance < 'Infinity'::float8
      ), centered AS (
        SELECT *,
               cosine - CASE WHEN count(*) OVER modality_group >= ${MIN_MODALITY_FILES}
@@ -267,11 +268,19 @@ async function vectorSearch(
          THEN cosine >= ${SMALL_INDEX_COSINE_MIN}
          ELSE cosine >= ${SEMANTIC_COSINE_MIN} AND z >= ${SEMANTIC_Z_MIN} END
      ), best AS (
-       SELECT DISTINCT ON (path) *, NULL::float8 AS kw
+       SELECT DISTINCT ON (path) *
        FROM eligible
        ORDER BY path, semantic DESC, cosine DESC, loc NULLS FIRST, segment_kind
+     ), top_matches AS (
+       SELECT * FROM best ORDER BY semantic DESC, cosine DESC, path LIMIT $2
      )
-     SELECT * FROM best ORDER BY semantic DESC, cosine DESC, path LIMIT $2`,
+     SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
+            s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
+            matches.semantic, NULL::float8 AS kw
+     FROM top_matches matches
+     JOIN segments s ON s.id = matches.segment_id
+     JOIN files f ON f.id = s.file_id
+     ORDER BY matches.semantic DESC, matches.cosine DESC, matches.path`,
     params
   );
   return res.rows;

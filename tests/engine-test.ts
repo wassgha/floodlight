@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, renameSync, unlinkSync, utimesSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openEngineDb, vecLiteral, VECTOR_SQL_TYPE } from "../lib/engine/db";
 import { addDrive, listDrives, removeDrive, setDriveEnabled } from "../lib/engine/drives";
 import { MockEmbedder, mockEmbed, queryPrompt } from "../lib/engine/embedder";
-import { decodeWav } from "../lib/engine/extract";
+import { decodeWav, extractFile } from "../lib/engine/extract";
+import { EngineHost } from "../lib/engine/host";
 import { Indexer } from "../lib/engine/indexer";
 import { listIndexedFolder } from "../lib/engine/list-path";
 import { hybridSearch, hintKind, isInvoiceLike } from "../lib/engine/search";
@@ -81,6 +82,67 @@ assert(wav!.sampleRate === 16000, "wav rate");
 assert(hintKind("in a video of the cat") === "video", "kind hint");
 assert(isInvoiceLike("invoice 2024"), "invoice-like");
 
+async function testIndexStatusDuringModelLoad() {
+  const embedder = new MockEmbedder();
+  embedder.load = (progress) => {
+    progress?.({ phase: "model", status: "loading", percent: 100, file: null });
+    return new Promise<void>(() => {});
+  };
+  const host = new EngineHost({ mode: "memory", embedder });
+  try {
+    const desktop = await host.addDrive("/status/Desktop");
+    const documents = await host.addDrive("/status/Documents");
+    const disabled = await host.addDrive("/status/Disabled");
+    await host.setDriveEnabled(disabled.id, false);
+    await host.db!.query(
+      `INSERT INTO files (drive_id, path, kind, state) VALUES
+         ($1, '/status/Desktop/photo.png', 'image', 'done'),
+         ($1, '/status/Desktop/movie.mov', 'video', 'failed'),
+         ($2, '/status/Documents/notes.pdf', 'pdf', 'done'),
+         ($3, '/status/Disabled/movie.mov', 'video', 'failed')`,
+      [desktop.id, documents.id, disabled.id]
+    );
+    const status = await host.status();
+    assert(status.filesIndexed === 2, "model preparation preserves the saved indexed count");
+    assert(status.filesPending === 0 && status.filesFailed === 1, "persisted failures are separate from pending files");
+    assert(status.drives.find((d) => d.driveId === desktop.id)?.state === "waiting",
+      "enabled drive with a video retry shows model preparation");
+    assert(status.drives.find((d) => d.driveId === documents.id)?.state === "done",
+      "fully indexed drive does not show model preparation");
+    assert(status.drives.find((d) => d.driveId === disabled.id)?.state !== "waiting",
+      "disabled drive does not show model preparation");
+  } finally {
+    await host.close();
+  }
+}
+
+async function testVideoDecoderAdapter() {
+  const root = "Videos";
+  const path = `${root}/capture.mov`;
+  const files = new Map([["capture.mov", new File([], "capture.mov")]]);
+  const adapter = createFileMapAdapter(files, root);
+  const embedder = new MockEmbedder();
+  let textCalls = 0;
+  embedder.embedText = async (text) => {
+    textCalls += 1;
+    return mockEmbed(text);
+  };
+  const extracted = await extractFile({
+    ...adapter,
+    async videoClips(requested) {
+      assert(requested === path, "video decoder receives the original path");
+      assert((await adapter.getFile!(requested)).name === "capture.mov", "browser can pass a File to its decoder");
+      return [{ start: 8, end: 11, frames: [png1x1()] }];
+    },
+  }, { path, name: "capture.mov", kind: "video" }, embedder);
+  const name = extracted.segments.find((segment) => segment.kind === "name");
+  assert(name?.body?.includes("capture.mov") && name.embedding === null, "filenames remain searchable without a vector");
+  assert(textCalls === 0, "video indexing skips filename inference");
+  const clip = extracted.segments.find((segment) => segment.kind === "clip");
+  assert(extracted.state === "done", "video indexes through the platform decoder");
+  assert(clip?.loc === 8 && clip.locEnd === 11 && clip.embedding, "video gets a timestamped embedding");
+}
+
 async function testModalityRanking() {
   const db = await openEngineDb({ mode: "memory" });
   try {
@@ -131,6 +193,8 @@ async function testModalityRanking() {
 }
 
 async function main() {
+  await testIndexStatusDuringModelLoad();
+  await testVideoDecoderAdapter();
   await testModalityRanking();
   const db = await openEngineDb({ mode: "memory" });
   const a = await addDrive(db, "/tmp/photos", { label: "Photos", special: "pictures" });
@@ -264,6 +328,28 @@ async function main() {
     );
     await db3.close();
   }
+
+  const addedPath = join(root, "newnote.txt");
+  const renamedPath = join(root, "movednote.txt");
+  const lookup = (query: string) => hybridSearch(db2, embedder, { query });
+  writeFileSync(addedPath, "firsttopic");
+  await indexer.run(drive.id, false);
+  assert((await lookup("firsttopic"))[0]?.name === "newnote.txt", "rescan indexes new files");
+  const now = Date.now() / 1000;
+  utimesSync(addedPath, now, now);
+  await indexer.run(drive.id, false);
+  writeFileSync(addedPath, "otherwords");
+  utimesSync(addedPath, now, now + 0.25);
+  await indexer.run(drive.id, false);
+  assert((await lookup("firsttopic")).length === 0 && (await lookup("otherwords"))[0]?.name === "newnote.txt",
+    "a same-size edit less than a second later refreshes search");
+  renameSync(addedPath, renamedPath);
+  await indexer.run(drive.id, false);
+  assert((await lookup("otherwords"))[0]?.name === "movednote.txt" && (await lookup("newnote")).length === 0,
+    "renaming a file refreshes its searchable path and keeps its content");
+  unlinkSync(renamedPath);
+  await indexer.run(drive.id, false);
+  assert((await lookup("otherwords")).length === 0, "removed files disappear from the index");
 
   rmSync(root, { recursive: true, force: true });
   await db.close();
