@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useDisplayPath } from "@/hooks/useDisplayPath";
+import DesktopAppBanner from "./DesktopAppBanner";
+import { IndexRing } from "./IndexRing";
 import { LogoGlyph } from "./LogoMark";
 import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
@@ -105,9 +107,21 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     }
   }
 
+  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.prefsTitle", "onboard.doneTitle"] as const;
+  const measured = model.status === "downloading" && !model.indeterminate;
   const content = (
       <div className="w-full max-w-lg">
-        <LogoGlyph size={36} className="text-zinc-800 dark:text-zinc-100" />
+        <div className="flex items-center justify-between">
+          <LogoGlyph size={36} className={`text-zinc-800 dark:text-zinc-100 ${step === 1 ? "welcome-waves" : ""}`} />
+          <ol className="flex items-center gap-1.5">
+            {stepTitles.map((title, i) => (
+              <li key={title} aria-current={step === i + 1 ? "step" : undefined}
+                className={`h-2 rounded-full motion-safe:transition-[width] ${step === i + 1 ? "w-4 bg-sky-600 dark:bg-sky-400" : "w-2 bg-zinc-300 dark:bg-zinc-600"}`}>
+                <span className="sr-only">{t(title)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
         {step === 1 ? (
           <>
             <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
@@ -270,7 +284,10 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
           </>
         ) : null}
         {model.status !== "ready" && (
-          <div className="mt-4 text-[12px] text-zinc-500">
+          <div className="mt-4 flex items-center gap-2 text-[12px] text-zinc-500">
+            {model.status !== "error" && (
+              <span aria-hidden="true"><IndexRing done={model.percent} total={measured ? 100 : 0} state="indexing" size={16} /></span>
+            )}
             {model.status === "error" ? t("index.modelError") : model.status === "downloading"
               ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: Math.round(model.percent) })
               : t("index.modelLoad")}
@@ -284,8 +301,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
   }
   return (
     <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-xl backdrop:bg-black/25 backdrop:backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100">
-      {content}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100">
+      <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-md">
+        <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+          {content}
+        </div>
+      </div>
     </dialog>
   );
 }

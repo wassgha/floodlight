@@ -196,7 +196,7 @@ export default function FileBrowser() {
 
   return (
     <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
-      <DesktopAppBanner />
+      {!onboardingNeeded && <DesktopAppBanner />}
       <header
         className={`flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80 ${
           chrome.draggable ? "app-drag" : ""
