@@ -264,7 +264,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
   );
 
   if (standalone) {
-    return <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-6"><div className="my-auto w-full max-w-lg shrink-0">{content}</div></div>;
+    return <div className="flex justify-center px-6 pb-6">{content}</div>;
   }
   return (
     <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}

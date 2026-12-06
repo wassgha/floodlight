@@ -472,12 +472,13 @@ function createAuxWindow(opts: {
   title: string;
   path: string;
   show?: boolean;
+  minHeight?: number;
 }): BrowserWindow {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
     minWidth: 360,
-    minHeight: 420,
+    minHeight: opts.minHeight ?? 420,
     show: opts.show ?? true,
     title: opts.title,
     ...macTitleBar,
@@ -544,7 +545,8 @@ function showOnboardWindow(): void {
   }
   const win = createAuxWindow({
     width: 580,
-    height: 500,
+    height: 320,
+    minHeight: 200,
     title: t("onboardTitle"),
     path: "/onboard",
   });
@@ -607,6 +609,16 @@ if (!gotLock) {
   ipcMain.on("search:hide", () => hideSearchWindow());
   ipcMain.on("search:show", (event, startInFolder: unknown) => {
     showSearchWindow(event.sender === mainWindow?.webContents && startInFolder === true);
+  });
+  ipcMain.on("onboard:resize", (event, height: unknown) => {
+    const win = onboardWindow;
+    if (!win || event.sender !== win.webContents || typeof height !== "number" || !Number.isFinite(height)) return;
+    const bounds = win.getBounds();
+    const work = screen.getDisplayMatching(bounds).workArea;
+    const frame = bounds.height - win.getContentBounds().height;
+    const nextHeight = Math.min(work.height, Math.max(200, Math.ceil(height) + frame));
+    const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - nextHeight));
+    if (nextHeight !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height: nextHeight });
   });
   ipcMain.on("search:resize", (event, height: unknown) => {
     const win = searchWindow;

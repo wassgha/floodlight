@@ -44,6 +44,7 @@ export interface FloodlightDesktop {
   onFullScreenChange: (callback: (value: boolean) => void) => () => void;
   hideSearch: () => void;
   showSearch: (startInFolder?: boolean) => void;
+  resizeOnboarding: (height: number) => void;
   resizeSearch: (height: number) => void;
   setSearchFolder: (folder: SearchFolder | null) => void;
   getSearchContext: () => Promise<SearchContext>;
