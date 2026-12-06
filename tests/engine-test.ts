@@ -184,6 +184,16 @@ async function testModalityRanking() {
     assert(mixed.length === 1 && mixed[0].name === "strong-match.mov",
       "modality baselines keep consistently high-scoring images from burying a standout video");
 
+    // A folder full of similar media can hide good matches against its own baseline.
+    const folder = "/ranking-fixtures/team";
+    const similar = [0.740, 0.737, 0.731, 0.700, 0.700, 0.700, 0.693, 0.692, 0.690, 0.686, 0.662, 0.642];
+    for (const [i, cosine] of similar.entries()) {
+      await addMedia(`team/player-${i}.mov`, "video", cosine);
+    }
+    const scopedTeam = await hybridSearch(db, embedder, { query: "stadium", pathPrefix: folder, limit: 1 });
+    assert(scopedTeam.length === 1 && scopedTeam[0].path === `${folder}/player-0.mov`,
+      "folder scope retains a global semantic match and applies its limit after filtering");
+
     const otherDrive = await addDrive(db, "/other-fixtures");
     const scoped = await hybridSearch(db, embedder, { query: "strong-match.mov", driveId: otherDrive.id });
     assert(scoped.length === 0, "filename fallback respects drive scope");

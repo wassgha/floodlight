@@ -231,7 +231,8 @@ async function vectorSearch(
     driveClause = `AND f.drive_id = $${params.length}`;
   }
   const pathClause = appendPathPrefix(params, pathPrefix);
-  // Use one observation per file and modality to keep long files from setting the baseline.
+  // Use one observation per file and modality for the baseline. Apply the
+  // folder scope afterward so similar files in one folder still stand out.
   const res = await db.query<RawRow>(
     `WITH nearest AS (
        SELECT DISTINCT ON (f.path, s.modality)
@@ -240,7 +241,7 @@ async function vectorSearch(
        FROM segments s
        JOIN files f ON f.id = s.file_id
        JOIN drives d ON d.id = f.drive_id
-       WHERE d.enabled ${driveClause} ${pathClause}
+       WHERE d.enabled ${driveClause}
          AND s.embedding IS NOT NULL
          AND s.modality IN ('text', 'image', 'audio', 'video')
        ORDER BY f.path, s.modality, distance, s.id
@@ -261,12 +262,13 @@ async function vectorSearch(
      ), corpus AS (
        SELECT count(DISTINCT path) AS files FROM similarities
      ), eligible AS (
-       SELECT scored.*,
+       SELECT f.*,
               CASE WHEN corpus.files < ${MIN_BASELINE_FILES} THEN cosine * 3 ELSE z END AS semantic
-       FROM scored CROSS JOIN corpus
-       WHERE CASE WHEN corpus.files < ${MIN_BASELINE_FILES}
+       FROM scored f CROSS JOIN corpus
+       WHERE (CASE WHEN corpus.files < ${MIN_BASELINE_FILES}
          THEN cosine >= ${SMALL_INDEX_COSINE_MIN}
-         ELSE cosine >= ${SEMANTIC_COSINE_MIN} AND z >= ${SEMANTIC_Z_MIN} END
+         ELSE cosine >= ${SEMANTIC_COSINE_MIN} AND z >= ${SEMANTIC_Z_MIN} END)
+         ${pathClause}
      ), best AS (
        SELECT DISTINCT ON (path) *
        FROM eligible
