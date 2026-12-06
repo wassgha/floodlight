@@ -86,7 +86,7 @@ export interface ModelProgress {
   phase: "model";
   percent: number;
   file: string | null;
-  status: "idle" | "downloading" | "ready" | "error";
+  status: "idle" | "downloading" | "loading" | "ready" | "error";
   error?: string;
   /** True when EmbeddingGemma 2 is loaded (not the name-only fallback). */
   visual?: boolean;

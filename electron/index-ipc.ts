@@ -25,23 +25,27 @@ function hostScript(): string {
 }
 
 function spawnHost(): UtilityProcess {
-  if (child && child.pid) return child;
+  // `pid` is often unset until the process actually spawns. Requiring it here
+  // forked a second host from tray/status IPC — two model downloads and two
+  // PGlite writers on the same index dir.
+  if (child) return child;
   if (!app.isReady()) {
     throw new Error("Index host cannot start before Electron is ready");
   }
   const script = hostScript();
   console.log("[floodlight] starting index host", script);
-  child = utilityProcess.fork(script, [], {
+  const proc = utilityProcess.fork(script, [], {
     serviceName: "floodlight-index",
     stdio: "pipe",
   });
-  child.stdout?.on("data", (chunk: string | Uint8Array) => {
+  child = proc;
+  proc.stdout?.on("data", (chunk: string | Uint8Array) => {
     process.stdout.write(chunk);
   });
-  child.stderr?.on("data", (chunk: string | Uint8Array) => {
+  proc.stderr?.on("data", (chunk: string | Uint8Array) => {
     process.stderr.write(chunk);
   });
-  child.on("message", (message: unknown) => {
+  proc.on("message", (message: unknown) => {
     const data = message as {
       type?: string;
       id?: number;
@@ -74,14 +78,15 @@ function spawnHost(): UtilityProcess {
     if (data.ok) waiter.resolve(data.result);
     else waiter.reject(new Error(data.error ?? "Index host failed"));
   });
-  child.on("exit", (code) => {
-    child = null;
+  proc.on("exit", (code) => {
+    console.warn("[floodlight] index host exited", code ?? "?");
+    if (child === proc) child = null;
     for (const [id, waiter] of pending) {
       waiter.reject(new Error(`Index host exited (${code ?? "?"})`));
       pending.delete(id);
     }
   });
-  return child;
+  return proc;
 }
 
 function invoke(type: string, payload?: unknown): Promise<unknown> {

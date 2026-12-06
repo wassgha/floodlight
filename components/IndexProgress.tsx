@@ -13,17 +13,22 @@ export default function IndexProgress() {
   const model = status.model;
   const showModel =
     model.status === "downloading" ||
+    model.status === "loading" ||
     (model.status === "idle" && model.percent === 0 && status.filesPending > 0);
   const showError = model.status === "error";
   const showPause = indexing || status.paused;
   if (!showModel && !showPause && !showError) return null;
 
-  const indeterminate = Boolean(model.indeterminate) || model.percent < 1;
+  const indeterminate = Boolean(model.indeterminate) || (model.status !== "loading" && model.percent < 1);
   const modelLabel = showError
     ? t("index.modelError")
-    : indeterminate
-      ? t("index.modelBusy")
-      : t("index.model", { percent: model.percent });
+    : model.status === "loading"
+      ? t("index.modelLoad")
+      : model.status === "idle"
+        ? t("index.waiting")
+        : indeterminate
+          ? t("index.modelBusy")
+          : t("index.model", { percent: model.percent });
 
   return (
     <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800">

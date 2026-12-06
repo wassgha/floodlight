@@ -109,6 +109,14 @@ async function main() {
   const indexer = new Indexer(db2, { adapter, embedder });
   await indexer.run(drive.id);
 
+  const stale = await openEngineDb({ mode: "memory" });
+  const temp = await addDrive(stale, root, { label: "Gone" });
+  const goneId = temp.id;
+  await removeDrive(stale, goneId);
+  const goneIndexer = new Indexer(stale, { adapter, embedder });
+  await goneIndexer.run(goneId);
+  await stale.close();
+
   const files = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM files");
   assert(Number(files.rows[0].n) >= 4, `indexed files, got ${files.rows[0].n}`);
   const segs = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM segments");

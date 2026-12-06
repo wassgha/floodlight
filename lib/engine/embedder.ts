@@ -169,10 +169,10 @@ export class GemmaEmbedder implements Embedder {
             modelId: MODEL_ID,
             dtype: {
               webgpu: MODEL_DTYPE,
-              wasm: "q8",
-              cpu: "q8",
-              coreml: "q8",
-            } as { webgpu?: unknown; wasm?: unknown },
+              wasm: MODEL_DTYPE,
+              cpu: MODEL_DTYPE,
+              coreml: MODEL_DTYPE,
+            } as { webgpu?: unknown; wasm?: unknown; cpu?: unknown; coreml?: unknown },
             ...(nodeLike
               ? {
                   webgpuFallback: false,
@@ -187,6 +187,7 @@ export class GemmaEmbedder implements Embedder {
         },
       });
       let lastLog = -1;
+      let peakPercent = 0;
       models.subscribe((snap) => {
         if (!report) return;
         const rec = snap.models.gemma;
@@ -195,21 +196,29 @@ export class GemmaEmbedder implements Embedder {
         const loaded = rec.loadedBytes ?? 0;
         const total = rec.totalBytes ?? 0;
         let file: string | null = null;
+        let downloading = false;
         let unknownTotal = rec.indeterminate === true || rec.percent == null;
         for (const [name, f] of Object.entries(files)) {
           if (f.status === "downloading") {
             file = name;
+            downloading = true;
             if (f.total == null || f.total <= 0) unknownTotal = true;
           }
         }
-        const percent =
+        const rawPercent =
           rec.status === "ready"
             ? 100
             : rec.percent != null
-              ? Math.min(99, Math.round(rec.percent * 100))
+              ? Math.round(rec.percent * 100)
               : total > 0
-                ? Math.min(99, Math.round((loaded / total) * 100))
-                : 0;
+                ? Math.round((loaded / total) * 100)
+                : peakPercent;
+        // Weightlift resets percent when the next shard is discovered; keep
+        // the bar monotonic so the sidebar does not bounce 96% → 0% → 96%.
+        if (rec.status === "ready") peakPercent = 100;
+        else peakPercent = Math.max(peakPercent, Math.min(99, rawPercent));
+        const percent = rec.status === "ready" ? 100 : peakPercent;
+        const compiling = rec.status === "loading" && !downloading && percent >= 90;
         const bucket = Math.floor(percent / 5);
         if (rec.status === "error" || bucket !== lastLog) {
           lastLog = bucket;
@@ -219,22 +228,24 @@ export class GemmaEmbedder implements Embedder {
             status: rec.status,
             loaded,
             total,
-            indeterminate: unknownTotal,
+            indeterminate: unknownTotal && !compiling,
           });
         }
         onProgress?.({
           phase: "model",
           percent,
-          file,
+          file: compiling ? null : file,
           status:
             rec.status === "ready"
               ? "ready"
               : rec.status === "error"
                 ? "error"
-                : "downloading",
+                : compiling
+                  ? "loading"
+                  : "downloading",
           error: rec.error ? String(rec.error) : undefined,
           visual: false,
-          indeterminate: rec.status !== "ready" && unknownTotal,
+          indeterminate: rec.status !== "ready" && !compiling && unknownTotal,
         });
       });
       this.textModel = await models.load("gemma");

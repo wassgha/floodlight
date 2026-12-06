@@ -182,7 +182,7 @@ export class EngineHost {
         etaSec: null,
         fileName: null,
         state:
-          this.model.status === "downloading"
+          this.model.status === "downloading" || this.model.status === "loading"
             ? "waiting"
             : total === 0
               ? "idle"
@@ -240,9 +240,13 @@ export class EngineHost {
     if (this.indexing) return this.indexing;
     this.cancelled = false;
     this.paused = false;
-    this.indexing = this.indexer!.run(driveId).finally(() => {
-      this.indexing = null;
-    });
+    this.indexing = this.indexer!.run(driveId)
+      .catch((err) => {
+        console.error("[floodlight] index failed", err);
+      })
+      .finally(() => {
+        this.indexing = null;
+      });
     return this.indexing;
   }
 
