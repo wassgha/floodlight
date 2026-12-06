@@ -10,6 +10,49 @@ function desktopMediaUrl(path: string): string | null {
   return `media://local/?p=${encodeURIComponent(path)}`;
 }
 
+function isGifPath(path: string): boolean {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return /\.gif$/i.test(name);
+}
+
+/** First frame only — animated GIFs in a folder grid stall the renderer. */
+function FrozenGif({
+  url,
+  className,
+  onError,
+}: {
+  url: string;
+  className?: string;
+  onError: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const w = Math.max(1, img.naturalWidth);
+      const h = Math.max(1, img.naturalHeight);
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+    };
+    img.onerror = onError;
+    img.src = url;
+    return () => {
+      cancelled = true;
+      img.src = "";
+    };
+  }, [url, onError]);
+
+  return <canvas ref={canvasRef} className={className} aria-hidden />;
+}
+
 export default function FilePreview({
   path,
   kind,
@@ -28,6 +71,8 @@ export default function FilePreview({
   const failed = failedPath === path;
   const syncUrl = previewUrlFor(path);
   const [resolved, setResolved] = useState<{ path: string; url: string } | null>(null);
+  const freezeGif = isGifPath(path);
+  const playInline = size >= 36;
 
   useEffect(() => {
     if (!wantsMedia) return;
@@ -63,20 +108,30 @@ export default function FilePreview({
   return (
     <span ref={host} className={showMedia ? undefined : kindTint(kind)}>
       {showMedia && url && (kind === "image" || kind === "screenshot") ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={url}
-          alt=""
-          onError={() => setFailedPath(path)}
-          className={className ?? "h-16 w-16 rounded-lg object-cover"}
-        />
+        freezeGif ? (
+          <FrozenGif
+            url={url}
+            className={className ?? "h-16 w-16 rounded-lg object-cover"}
+            onError={() => setFailedPath(path)}
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailedPath(path)}
+            className={className ?? "h-16 w-16 rounded-lg object-cover"}
+          />
+        )
       ) : showMedia && url && kind === "video" ? (
         <video
           src={url}
           muted
           playsInline
-          autoPlay={size >= 32}
-          loop={size >= 32}
+          autoPlay={playInline}
+          loop={playInline}
           preload="metadata"
           onError={() => setFailedPath(path)}
           className={className ?? "h-16 w-16 rounded-lg object-cover"}

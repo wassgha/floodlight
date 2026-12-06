@@ -18,16 +18,33 @@ export interface TrayActions {
   showSettings: () => void;
 }
 
+interface TrayDrive {
+  label: string;
+  path: string;
+  state: string;
+  done: number;
+  total: number;
+}
+
 interface TrayStatus {
   filesIndexed: number;
+  filesPending: number;
   paused: boolean;
-  drives: Array<{ label: string; path: string; state: string }>;
+  drives: TrayDrive[];
 }
 
 let tray: Tray | null = null;
 let actions: TrayActions | null = null;
-let lastStatus: TrayStatus = { filesIndexed: 0, paused: false, drives: [] };
+let lastStatus: TrayStatus = {
+  filesIndexed: 0,
+  filesPending: 0,
+  paused: false,
+  drives: [],
+};
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pullTimer: ReturnType<typeof setTimeout> | null = null;
+let lastTitle = "";
+let lastTooltip = "";
 
 function trayIcon(): NativeImage {
   const candidates = [
@@ -45,22 +62,53 @@ function trayIcon(): NativeImage {
   return nativeImage.createEmpty();
 }
 
-function folderLabel(): string | null {
-  const indexing = lastStatus.drives.find(
-    (d) => d.state === "indexing" || d.state === "crawling" || d.state === "waiting"
+function indexingDrive(): TrayDrive | null {
+  return (
+    lastStatus.drives.find(
+      (d) => d.state === "indexing" || d.state === "crawling" || d.state === "waiting"
+    ) ?? null
   );
-  const drive = indexing ?? lastStatus.drives[0];
+}
+
+function folderLabel(): string | null {
+  const drive = indexingDrive() ?? lastStatus.drives[0];
   return drive?.label || null;
 }
 
-function template(): MenuItemConstructorOptions[] {
+function indexedLabel(): string {
   const count = lastStatus.filesIndexed;
-  const indexed =
-    count === 1 ? t("filesIndexedOne") : t("filesIndexed", { count });
+  return count === 1 ? t("filesIndexedOne") : t("filesIndexed", { count });
+}
+
+function liveTitle(): string {
+  const drive = indexingDrive();
+  if (drive && drive.total > 0) {
+    const pct = Math.min(99, Math.round((drive.done / drive.total) * 100));
+    return ` ${pct}%`;
+  }
+  if (lastStatus.filesIndexed > 0) return ` ${lastStatus.filesIndexed}`;
+  return "";
+}
+
+function liveTooltip(): string {
   const folder = folderLabel();
+  const drive = indexingDrive();
+  if (drive && drive.total > 0) {
+    const where = folder ? t("inFolder", { folder }) : t("ready");
+    return `${drive.done}/${drive.total} · ${where}`;
+  }
+  const where = folder ? t("inFolder", { folder }) : t("ready");
+  return `${indexedLabel()} · ${where}`;
+}
+
+function template(): MenuItemConstructorOptions[] {
+  const folder = folderLabel();
+  const drive = indexingDrive();
+  const progress =
+    drive && drive.total > 0 ? `${drive.done}/${drive.total}` : null;
   return [
-    { label: indexed, enabled: false },
-    { label: folder ? t("inFolder", { folder }) : t("ready"), enabled: false },
+    { label: indexedLabel(), enabled: false },
+    { label: progress ?? (folder ? t("inFolder", { folder }) : t("ready")), enabled: false },
     { type: "separator" },
     {
       label: t("search"),
@@ -77,7 +125,7 @@ function template(): MenuItemConstructorOptions[] {
       click: () => {
         void invokeIndex(lastStatus.paused ? "resume" : "pause").then(() => {
           lastStatus.paused = !lastStatus.paused;
-          refreshStatusTray();
+          paintTray(true);
         });
       },
     },
@@ -98,38 +146,69 @@ function template(): MenuItemConstructorOptions[] {
   ];
 }
 
-export function refreshStatusTray(): void {
+function paintTray(rebuildMenu: boolean): void {
   if (!tray) return;
-  tray.setContextMenu(Menu.buildFromTemplate(template()));
-  tray.setToolTip("Floodlight");
+  const title = liveTitle();
+  const tooltip = liveTooltip();
+  if (title !== lastTitle) {
+    lastTitle = title;
+    tray.setTitle(title);
+  }
+  if (tooltip !== lastTooltip) {
+    lastTooltip = tooltip;
+    tray.setToolTip(tooltip);
+  }
+  if (rebuildMenu) tray.setContextMenu(Menu.buildFromTemplate(template()));
 }
 
-async function pullStatus(): Promise<void> {
+export function refreshStatusTray(): void {
+  paintTray(true);
+}
+
+async function pullStatus(rebuildMenu = false): Promise<void> {
   try {
     const raw = (await invokeIndex("status")) as {
       filesIndexed?: number;
+      filesPending?: number;
       paused?: boolean;
-      drives?: Array<{ label?: string; path?: string; state?: string }>;
+      drives?: Array<{
+        label?: string;
+        path?: string;
+        state?: string;
+        done?: number;
+        total?: number;
+      }>;
     };
     lastStatus = {
       filesIndexed: Number(raw.filesIndexed ?? 0),
+      filesPending: Number(raw.filesPending ?? 0),
       paused: raw.paused === true,
       drives: (raw.drives ?? []).map((d) => ({
         label: String(d.label ?? ""),
         path: String(d.path ?? ""),
         state: String(d.state ?? ""),
+        done: Number(d.done ?? 0),
+        total: Number(d.total ?? 0),
       })),
     };
-    refreshStatusTray();
+    paintTray(rebuildMenu);
   } catch {
     // Index host may still be starting.
   }
 }
 
+function schedulePull(): void {
+  if (pullTimer) return;
+  pullTimer = setTimeout(() => {
+    pullTimer = null;
+    void pullStatus(false);
+  }, 250);
+}
+
 export function createStatusTray(next: TrayActions): void {
   actions = next;
   if (tray) {
-    refreshStatusTray();
+    paintTray(true);
     return;
   }
   const icon = trayIcon();
@@ -139,17 +218,63 @@ export function createStatusTray(next: TrayActions): void {
     console.warn("[floodlight] menu bar extra unavailable", err);
     return;
   }
-  tray.setToolTip("Floodlight");
-  tray.setContextMenu(Menu.buildFromTemplate(template()));
-  tray.on("click", () => {
-    tray?.popUpContextMenu();
+  if (process.platform === "darwin") {
+    tray.setIgnoreDoubleClickEvents(true);
+  }
+  paintTray(true);
+  tray.on("mouse-down", () => {
+    paintTray(true);
   });
-  onIndexHostEvent(() => {
-    void pullStatus();
+  if (process.platform !== "darwin") {
+    tray.on("click", () => {
+      void pullStatus(true).then(() => tray?.popUpContextMenu());
+    });
+    tray.on("right-click", () => {
+      void pullStatus(true).then(() => tray?.popUpContextMenu());
+    });
+  }
+  onIndexHostEvent((event) => {
+    const rec = event as {
+      phase?: string;
+      mountId?: number;
+      label?: string;
+      path?: string;
+      done?: number;
+      total?: number;
+      state?: string;
+      paused?: boolean;
+    };
+    if (rec.phase === "index" && typeof rec.mountId === "number") {
+      const prev = lastStatus.drives.find((d) => d.path === rec.path) ??
+        lastStatus.drives[0];
+      const nextDrive: TrayDrive = {
+        label: rec.label ?? prev?.label ?? "",
+        path: rec.path ?? prev?.path ?? "",
+        state: rec.state ?? "indexing",
+        done: Number(rec.done ?? 0),
+        total: Number(rec.total ?? 0),
+      };
+      const rest = lastStatus.drives.filter(
+        (d) => d.path !== nextDrive.path && d.label !== nextDrive.label
+      );
+      lastStatus = {
+        ...lastStatus,
+        filesIndexed: nextDrive.done,
+        drives: [nextDrive, ...rest],
+      };
+      paintTray(false);
+      schedulePull();
+      return;
+    }
+    if (rec.phase === "status" && typeof rec.paused === "boolean") {
+      lastStatus.paused = rec.paused;
+      paintTray(false);
+    }
+    schedulePull();
   });
-  void pullStatus();
+  void pullStatus(true);
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    void pullStatus();
-  }, 4000);
+    void pullStatus(false);
+  }, 2000);
 }

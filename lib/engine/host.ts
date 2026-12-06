@@ -106,20 +106,39 @@ export class EngineHost {
     void this.embedder.load((event) => {
       this.model = event;
       this.emit(event);
-    }).then(() => this.syncFingerprint());
+    }).then(() => this.syncFingerprint().then(() => this.resumePendingIndex()));
   }
 
-  /** Re-index when the extractor or embedder kind (real vs name-only) changes. */
+  private fingerprintKey(): string {
+    return `${fingerprint()}|${this.embedder.mock ? "mock" : "gemma"}`;
+  }
+
+  /** Extractor/model rev changes require a rebuild; mock↔real suffix alone does not. */
+  private shouldInvalidate(stored: string, current: string): boolean {
+    const base = (value: string) => value.replace(/\|(mock|gemma)$/, "");
+    if (base(stored) !== base(current)) return true;
+    return stored.endsWith("|mock") && current.endsWith("|gemma");
+  }
+
   private async syncFingerprint(): Promise<void> {
     if (!this.db) return;
-    const current = `${fingerprint()}|${this.embedder.mock ? "mock" : "gemma"}`;
+    const current = this.fingerprintKey();
     const stored = await getMeta(this.db, "fingerprint");
-    if (stored && stored !== current) {
+    if (stored && this.shouldInvalidate(stored, current)) {
       await this.db.query(
         "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
       );
     }
     await setMeta(this.db, "fingerprint", current);
+  }
+
+  private async resumePendingIndex(): Promise<void> {
+    if (!this.db) return;
+    if ((await getMeta(this.db, "onboarded")) !== "1") return;
+    const pending = await this.db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM files WHERE state IN ('pending', 'partial')`
+    );
+    if (Number(pending.rows[0]?.n ?? 0) > 0) void this.index();
   }
 
   private indexOnBatteryCached = true;
@@ -356,6 +375,9 @@ export async function dispatchHost(
       return host.status();
     case "needsOnboarding":
       return host.needsOnboarding();
+    case "close":
+      await host.close();
+      return { ok: true };
     default:
       throw new Error(`Unknown host message: ${type}`);
   }

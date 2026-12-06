@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { allowedUserPath, registerFsIpc } from "./fs";
-import { registerIndexIpc, startIndexHost } from "./index-ipc";
+import { registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -588,9 +588,17 @@ if (!gotLock) {
   registerFsIpc();
   registerIndexIpc();
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    event.preventDefault();
     quitting = true;
     globalShortcut.unregisterAll();
+    void Promise.race([
+      stopIndexHost(),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]).finally(() => {
+      app.quit();
+    });
   });
 
   app.whenReady().then(async () => {

@@ -36,6 +36,7 @@ const files = [
 assert(scoreMatch(files[0], "sunset") > 0, "name hit");
 assert(scoreMatch(files[0], "zebra") === 0, "miss");
 assert(scoreMatch(files[1], "invoice") > scoreMatch(files[3], "invoice"), "better name match");
+assert(scoreMatch(files[0], "a sunset on the beach") > 0, "stopwords do not wipe a name hit");
 
 const ranked = rankMatches(files, "doc");
 assert(ranked.length >= 1, "path token");

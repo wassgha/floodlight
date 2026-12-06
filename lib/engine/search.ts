@@ -1,6 +1,6 @@
 import type { FileKind, Modality } from "../index/types";
 import { formatTime } from "../search/format";
-import { rankMatches, scoreMatch } from "../search/match";
+import { queryTokens, rankMatches, scoreMatch } from "../search/match";
 import type { EngineDb } from "./db";
 import { vecLiteral, VECTOR_SQL_TYPE } from "./db";
 import type { Embedder } from "./embedder";
@@ -169,7 +169,7 @@ export async function hybridSearch(
 
   const [vecRows, kwRows, nameHits] = await Promise.all([
     queryVec
-      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix)
+      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, embedder.visual)
       : Promise.resolve([] as RawRow[]),
     keywordSearch(db, query, driveId, pathPrefix),
     nameFallback(db, query, limit, hinted, pathPrefix),
@@ -225,7 +225,8 @@ async function vectorSearch(
   db: EngineDb,
   vec: string,
   driveId: number | null,
-  pathPrefix: string | null
+  pathPrefix: string | null,
+  visual: boolean
 ): Promise<RawRow[]> {
   const params: unknown[] = [vec, VEC_DIST_MAX];
   let driveClause = "";
@@ -234,6 +235,11 @@ async function vectorSearch(
     driveClause = `AND f.drive_id = $${params.length}`;
   }
   const pathClause = appendPathPrefix(params, pathPrefix);
+  // Name embeddings of shared folder paths cluster together and drown out
+  // real matches. Until a vision encoder is loaded, only search text segments.
+  const modalityClause = visual
+    ? `AND s.modality IN ('text', 'image', 'audio', 'video')`
+    : `AND s.modality = 'text'`;
   const res = await db.query<RawRow>(
     `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
             s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
@@ -244,6 +250,7 @@ async function vectorSearch(
      JOIN drives d ON d.id = f.drive_id
      WHERE d.enabled ${driveClause} ${pathClause}
        AND s.embedding IS NOT NULL
+       ${modalityClause}
        AND (s.embedding <=> $1::${VECTOR_SQL_TYPE}) < $2
      ORDER BY dist
      LIMIT 80`,
@@ -291,6 +298,15 @@ async function nameFallback(
 ): Promise<SearchHit[]> {
   const params: unknown[] = [];
   const pathClause = appendPathPrefix(params, pathPrefix);
+  const tokens = queryTokens(query);
+  let nameClause = "";
+  if (tokens.length > 0) {
+    const parts = tokens.map((tok) => {
+      params.push(tok.toLowerCase());
+      return `position($${params.length} in lower(f.path)) > 0`;
+    });
+    nameClause = `AND (${parts.join(" OR ")})`;
+  }
   const res = await db.query<{
     id: string;
     path: string;
@@ -300,8 +316,8 @@ async function nameFallback(
   }>(
     `SELECT f.id, f.path, f.kind, f.size, f.mtime
      FROM files f JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${pathClause}
-     LIMIT 2000`,
+     WHERE d.enabled ${pathClause} ${nameClause}
+     LIMIT 800`,
     params
   );
   const items = res.rows.map((r) => ({

@@ -13,7 +13,7 @@ const eventSubscribers = new Set<Electron.WebContents>();
 const mainEventListeners = new Set<(event: unknown) => void>();
 
 function dataDir(): string {
-  const dir = indexDir(app.getPath("userData"));
+  const dir = indexDir();
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -131,6 +131,21 @@ export function registerIndexIpc(): void {
 /** Call from `app.whenReady()` — `utilityProcess.fork` is not valid before that. */
 export function startIndexHost(): void {
   spawnHost();
+}
+
+export async function stopIndexHost(): Promise<void> {
+  if (!child || !child.pid) return;
+  try {
+    await invoke("close");
+  } catch {
+    // Process may already be gone.
+  }
+  try {
+    child.kill();
+  } catch {
+    // Ignore.
+  }
+  child = null;
 }
 
 export function invokeIndex(type: string, payload?: unknown): Promise<unknown> {

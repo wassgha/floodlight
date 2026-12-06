@@ -190,7 +190,7 @@ export class Indexer {
           continue;
         }
         const changed =
-          (current.mtime ?? 0) !== file.mtime ||
+          Math.abs(Number(current.mtime ?? 0) - file.mtime) > 1 ||
           Number(current.size ?? 0) !== file.size;
         if (changed) {
           await tx.query(

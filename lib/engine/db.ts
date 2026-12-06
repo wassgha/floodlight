@@ -32,6 +32,19 @@ export async function openEngineDb(options: OpenOptions = {}): Promise<EngineDb>
     return db;
   } catch (err) {
     if (mode === "memory") throw err;
+    // Desktop/CLI must not silently switch to RAM — that index vanishes on quit
+    // and the next launch looks like a brand-new install.
+    if (mode === "fs") {
+      console.warn("Persistent index open failed; retrying.", err);
+      try {
+        const db = await createPglite(mode, options.dataDir);
+        await migrate(db);
+        return db;
+      } catch (retryErr) {
+        console.error("Persistent index open failed.", retryErr);
+        throw retryErr;
+      }
+    }
     console.warn("Persistent index open failed; using in-memory PGlite.", err);
     const db = await createPglite("memory");
     await migrate(db);
