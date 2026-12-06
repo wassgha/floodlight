@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { allowedUserPath, registerFsIpc } from "./fs";
-import { registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
+import { invokeIndex, registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -29,7 +29,9 @@ import {
   resolveDesktopLocale,
   setDesktopLocale,
 } from "./locale";
+import { isVideoDecoderWindow } from "./video-decoder";
 import { createStatusTray, refreshStatusTray } from "./tray";
+import type { SearchFolder } from "../types/floodlight-desktop";
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.ELECTRON_START_URL ?? "http://localhost:3000";
@@ -40,15 +42,14 @@ const MAIN_SIZE = { width: 1180, height: 760 };
 const MIN_SIZE = { width: 720, height: 480 };
 
 /** Spotlight-style overlay. Frameless; the page draws the panel. */
-const SEARCH_SIZE = { width: 720, height: 560 };
+const SEARCH_SIZE = { width: 720, height: 144 };
+const SEARCH_MAX_HEIGHT = 416;
 
 /** Height of the in-page drag strip (`h-12`), used to centre the traffic lights. */
 const TITLE_BAR_HEIGHT = 48;
 const TRAFFIC_LIGHT_HEIGHT = 12;
 
 const SEARCH_SHORTCUT = "CommandOrControl+Shift+Space";
-/** Overlay while Floodlight is focused — not global, so it doesn't steal from other apps. */
-const SEARCH_SHORTCUT_LOCAL = "CommandOrControl+K";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -58,6 +59,7 @@ const MIME: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".wasm": "application/wasm",
   ".png": "image/png",
+  ".pdf": "application/pdf",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
@@ -203,7 +205,11 @@ const pendingCommands = new WeakMap<WebContents, MenuCommand[]>();
 let mainWindow: BrowserWindow | null = null;
 let searchWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
+let settingsPainted = false;
+let searchFolder: SearchFolder | null = null;
+let searchStartsInFolder = false;
 let onboardWindow: BrowserWindow | null = null;
+let onboardingComplete = false;
 
 function loadRenderer(win: BrowserWindow, path: string): void {
   if (isDev) {
@@ -273,6 +279,10 @@ function flushPendingCommands(contents: WebContents): void {
 }
 
 function dispatchMenuCommand(command: MenuCommand): void {
+  if (!onboardingComplete) {
+    showOnboardWindow();
+    return;
+  }
   if (command.type === "toggle-search") {
     toggleSearchWindow();
     return;
@@ -333,7 +343,10 @@ function createMainWindow(): BrowserWindow {
     pendingCommands.delete(win.webContents);
   });
   win.on("closed", () => {
-    if (mainWindow === win) mainWindow = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+      searchFolder = null;
+    }
     if (process.platform !== "darwin" && !quitting) {
       app.quit();
     }
@@ -356,12 +369,13 @@ function positionSearchWindow(win: BrowserWindow): void {
   const cursor = screen.getCursorScreenPoint();
   const { workArea } = screen.getDisplayNearestPoint(cursor);
   const width = Math.min(SEARCH_SIZE.width, workArea.width - 48);
-  const height = Math.min(SEARCH_SIZE.height, workArea.height - 48);
+  const height = Math.min(process.platform === "darwin" ? SEARCH_SIZE.height : SEARCH_MAX_HEIGHT, workArea.height - 48);
+  const top = Math.min(workArea.height * 0.18, Math.max(8, workArea.height - SEARCH_MAX_HEIGHT - 16));
   win.setBounds({
     width,
     height,
     x: Math.round(workArea.x + (workArea.width - width) / 2),
-    y: Math.round(workArea.y + workArea.height * 0.18),
+    y: Math.round(workArea.y + top),
   });
 }
 
@@ -370,6 +384,7 @@ function createSearchWindow(): BrowserWindow {
 
   const win = new BrowserWindow({
     ...SEARCH_SIZE,
+    height: process.platform === "darwin" ? SEARCH_SIZE.height : SEARCH_MAX_HEIGHT,
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
@@ -382,6 +397,7 @@ function createSearchWindow(): BrowserWindow {
     alwaysOnTop: true,
     show: false,
     title: "Floodlight Search",
+    ...(process.platform === "darwin" ? { vibrancy: "popover", hasShadow: true } : {}),
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -410,7 +426,12 @@ function hideSearchWindow(): void {
   searchWindow.webContents.send("search:visibility", false);
 }
 
-function showSearchWindow(): void {
+function showSearchWindow(startInFolder = false): void {
+  if (!onboardingComplete) {
+    showOnboardWindow();
+    return;
+  }
+  searchStartsInFolder = startInFolder;
   const win = createSearchWindow();
   positionSearchWindow(win);
   win.show();
@@ -429,11 +450,16 @@ function toggleSearchWindow(): void {
 
 function isAuxWindow(win: BrowserWindow | null): boolean {
   return (
-    win === searchWindow || win === settingsWindow || win === onboardWindow
+    win === searchWindow || win === settingsWindow || win === onboardWindow ||
+    (win !== null && isVideoDecoderWindow(win))
   );
 }
 
-function showMainWindow(): BrowserWindow {
+function showMainWindow(): BrowserWindow | null {
+  if (!onboardingComplete) {
+    showOnboardWindow();
+    return null;
+  }
   const win = createMainWindow();
   win.show();
   win.focus();
@@ -445,13 +471,14 @@ function createAuxWindow(opts: {
   height: number;
   title: string;
   path: string;
+  show?: boolean;
 }): BrowserWindow {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
     minWidth: 360,
     minHeight: 420,
-    show: true,
+    show: opts.show ?? true,
     title: opts.title,
     webPreferences: {
       preload: join(__dirname, "preload.js"),
@@ -466,9 +493,15 @@ function createAuxWindow(opts: {
 }
 
 function showSettingsWindow(): void {
+  if (!onboardingComplete) {
+    showOnboardWindow();
+    return;
+  }
   if (settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.show();
-    settingsWindow.focus();
+    if (settingsPainted) {
+      settingsWindow.show();
+      settingsWindow.focus();
+    }
     return;
   }
   const win = createAuxWindow({
@@ -476,10 +509,27 @@ function showSettingsWindow(): void {
     height: 680,
     title: t("settingsTitle"),
     path: "/settings",
+    show: false,
   });
   settingsWindow = win;
+  win.once("ready-to-show", () => {
+    settingsPainted = true;
+    win.show();
+  });
+  win.webContents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
+    if (!isMainFrame || settingsPainted || code === -3) return;
+    console.error("[floodlight] Settings failed to load", code, description);
+    win.destroy();
+  });
+  win.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+  });
   win.on("closed", () => {
-    if (settingsWindow === win) settingsWindow = null;
+    if (settingsWindow !== win) return;
+    settingsWindow = null;
+    settingsPainted = false;
   });
 }
 
@@ -502,26 +552,12 @@ function showOnboardWindow(): void {
 }
 
 function finishOnboarding(): void {
+  onboardingComplete = true;
+  showMainWindow();
   if (onboardWindow && !onboardWindow.isDestroyed()) {
     onboardWindow.close();
   }
-  showMainWindow();
   dispatchMenuCommand({ type: "onboard-done" });
-}
-
-let localSearchShortcut = false;
-
-function registerLocalSearchShortcut(): void {
-  if (localSearchShortcut) return;
-  localSearchShortcut = globalShortcut.register(SEARCH_SHORTCUT_LOCAL, () => {
-    toggleSearchWindow();
-  });
-}
-
-function unregisterLocalSearchShortcut(): void {
-  if (!localSearchShortcut) return;
-  globalShortcut.unregister(SEARCH_SHORTCUT_LOCAL);
-  localSearchShortcut = false;
 }
 
 let quitting = false;
@@ -566,10 +602,34 @@ if (!gotLock) {
     flushPendingCommands(event.sender);
   });
   ipcMain.on("search:hide", () => hideSearchWindow());
-  ipcMain.on("search:show", () => showSearchWindow());
+  ipcMain.on("search:show", (event, startInFolder: unknown) => {
+    showSearchWindow(event.sender === mainWindow?.webContents && startInFolder === true);
+  });
+  ipcMain.on("search:resize", (event, height: unknown) => {
+    const win = searchWindow;
+    if (process.platform !== "darwin" || !win || win.isDestroyed() || event.sender !== win.webContents) return;
+    if (typeof height !== "number" || !Number.isFinite(height)) return;
+    const bounds = win.getBounds();
+    const { workArea } = screen.getDisplayMatching(bounds);
+    const availableHeight = workArea.y + workArea.height - bounds.y - 16;
+    const nextHeight = Math.min(Math.max(1, Math.ceil(height)), SEARCH_MAX_HEIGHT, Math.max(1, availableHeight));
+    if (bounds.height !== nextHeight) win.setContentSize(bounds.width, nextHeight);
+  });
+  ipcMain.on("search:set-folder", (event, folder: SearchFolder | null) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    searchFolder = typeof folder?.path === "string" && typeof folder.label === "string"
+      ? { path: folder.path, label: folder.label }
+      : null;
+  });
+  ipcMain.handle("search:get-context", (event) => {
+    const isSearch = event.sender === searchWindow?.webContents;
+    return { folder: isSearch ? searchFolder : null, startInFolder: isSearch && searchStartsInFolder };
+  });
   ipcMain.on("window:settings", () => showSettingsWindow());
   ipcMain.on("window:onboard", () => showOnboardWindow());
-  ipcMain.on("window:onboard-done", () => finishOnboarding());
+  ipcMain.on("window:onboard-done", (event) => {
+    if (event.sender === onboardWindow?.webContents) finishOnboarding();
+  });
   ipcMain.on("window:show-main", () => showMainWindow());
   ipcMain.on("window:close-self", (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close();
@@ -577,7 +637,7 @@ if (!gotLock) {
   ipcMain.on("search:reveal-main", (_event, path: unknown) => {
     hideSearchWindow();
     const win = showMainWindow();
-    if (typeof path === "string" && path.length > 0) {
+    if (win && typeof path === "string" && path.length > 0) {
       win.webContents.send("menu:command", {
         type: "open-path",
         path,
@@ -614,12 +674,13 @@ if (!gotLock) {
       stripDevIsolationHeaders();
     }
     buildAppMenu(dispatchMenuCommand);
-    createMainWindow();
     try {
       startIndexHost();
+      onboardingComplete = (await invokeIndex("needsOnboarding")) === false;
     } catch (err) {
       console.error("[floodlight] index host failed to start", err);
     }
+    showMainWindow();
     createStatusTray({
       showSearch: () => showSearchWindow(),
       showMain: () => showMainWindow(),
@@ -631,22 +692,13 @@ if (!gotLock) {
     if (!registered) {
       console.warn(`Failed to register global shortcut ${SEARCH_SHORTCUT}`);
     }
-    registerLocalSearchShortcut();
-    app.on("browser-window-focus", () => {
-      registerLocalSearchShortcut();
-    });
-    app.on("browser-window-blur", () => {
-      setTimeout(() => {
-        if (!BrowserWindow.getFocusedWindow()) unregisterLocalSearchShortcut();
-      }, 40);
-    });
     initAutoUpdater();
 
     app.on("activate", () => {
       const others = BrowserWindow.getAllWindows().filter(
         (w) => !w.isDestroyed() && !isAuxWindow(w)
       );
-      if (others.length === 0) createMainWindow();
+      if (others.length === 0) showMainWindow();
     });
   });
 

@@ -1,7 +1,6 @@
 import { openEngineDb, getMeta, setMeta, type EngineDb, type OpenOptions } from "./db";
 import {
   addDrive,
-  hasAnyDrive,
   listDrives,
   removeDrive,
   setDriveEnabled,
@@ -29,6 +28,8 @@ export interface EngineHostOptions extends OpenOptions {
   onEvent?: (event: EngineEvent) => void;
   /** Pause first-pass indexing when on battery. */
   isOnBattery?: () => boolean;
+  /** Live rescans are enabled by the persistent desktop host. */
+  watchFolders?: boolean;
 }
 
 export class EngineHost {
@@ -36,7 +37,10 @@ export class EngineHost {
   private adapter: FsAdapter | null;
   private embedder: Embedder;
   private indexer: Indexer | null = null;
+  private opening: Promise<void> | null = null;
   private indexing: Promise<void> | null = null;
+  private queuedIndex = new Map<number | undefined, boolean>();
+  private readonly watched = new Map<number, { stop: () => void }>();
   private cancelled = false;
   private paused = false;
   private model: ModelProgress = {
@@ -70,9 +74,15 @@ export class EngineHost {
   }
 
   async open(): Promise<void> {
+    if (this.opening) return this.opening;
     if (this.db) return;
-    this.db = await openEngineDb(this.options);
+    this.opening = this.openDatabase().finally(() => { this.opening = null; });
+    return this.opening;
+  }
+
+  private async openDatabase(): Promise<void> {
     if (!this.adapter) this.adapter = await createNodeAdapter();
+    this.db = await openEngineDb(this.options);
     this.indexer = new Indexer(this.db, {
       adapter: this.adapter,
       embedder: this.embedder,
@@ -110,7 +120,13 @@ export class EngineHost {
       await this.syncFingerprint();
       // Let the ready event flush before the first ONNX inference.
       await new Promise((r) => setTimeout(r, 50));
-      await this.resumePendingIndex();
+      if (this.options.watchFolders) {
+        await this.syncWatchedFolders();
+        const db = this.db;
+        if (db && (await getMeta(db, "onboarded")) === "1" && !this.indexing) void this.index();
+      } else {
+        await this.resumePendingIndex();
+      }
     });
   }
 
@@ -129,21 +145,63 @@ export class EngineHost {
     if (!this.db) return;
     const current = this.fingerprintKey();
     const stored = await getMeta(this.db, "fingerprint");
-    if (stored && this.shouldInvalidate(stored, current)) {
-      await this.db.query(
-        "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
-      );
+    await this.db.transaction(async (tx) => {
+      if (stored && this.shouldInvalidate(stored, current)) {
+        await tx.query("UPDATE segments SET embedding = NULL WHERE embedding IS NOT NULL");
+        await tx.query(
+          "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
+        );
+      }
+      await setMeta(tx, "fingerprint", current);
+    });
+  }
+
+  private async syncWatchedFolders(): Promise<void> {
+    if (!this.options.watchFolders || !this.adapter?.watch || !this.db || this.cancelled) return;
+    const drives = await listDrives(this.db);
+    if (this.cancelled) return;
+    const enabled = new Set(drives.filter((drive) => drive.enabled).map((drive) => drive.id));
+    for (const [id, watch] of this.watched) {
+      if (enabled.has(id)) continue;
+      watch.stop();
+      this.watched.delete(id);
+      this.queuedIndex.delete(id);
     }
-    await setMeta(this.db, "fingerprint", current);
+    for (const drive of drives) {
+      const { id, path } = drive;
+      if (!enabled.has(id) || this.watched.has(id)) continue;
+      let pending: ReturnType<typeof setTimeout> | undefined;
+      const schedule = () => {
+        if (pending || this.cancelled || !this.watched.has(id)) return;
+        pending = setTimeout(() => {
+          pending = undefined;
+          void this.index(id, false).catch((error) => console.warn("[floodlight] Folder rescan failed", error));
+        }, 1200);
+      };
+      let stop: () => void;
+      try {
+        stop = this.adapter.watch(path, schedule);
+      } catch {
+        const timer = setInterval(schedule, 60_000);
+        stop = () => clearInterval(timer);
+      }
+      this.watched.set(id, {
+        stop: () => {
+          clearTimeout(pending);
+          stop();
+        },
+      });
+    }
   }
 
   private async resumePendingIndex(): Promise<void> {
     if (!this.db) return;
     if ((await getMeta(this.db, "onboarded")) !== "1") return;
     const pending = await this.db.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM files WHERE state IN ('pending', 'partial')`
+      `SELECT count(*)::text AS n FROM files f JOIN drives d ON d.id = f.drive_id
+       WHERE d.enabled AND (f.state IN ('pending', 'partial') OR (f.state = 'failed' AND f.kind = 'video'))`
     );
-    if (Number(pending.rows[0]?.n ?? 0) > 0) void this.index();
+    if (!this.indexing && Number(pending.rows[0]?.n ?? 0) > 0) void this.index();
   }
 
   private indexOnBatteryCached = true;
@@ -152,11 +210,12 @@ export class EngineHost {
     await this.open();
     const db = this.db!;
     const drives = await listDrives(db);
-    const indexed = await db.query<{ n: string }>(
-      "SELECT count(*)::text AS n FROM files WHERE state IN ('done', 'partial')"
-    );
-    const pending = await db.query<{ n: string }>(
-      "SELECT count(*)::text AS n FROM files WHERE state IN ('pending', 'partial')"
+    const { rows: [totals] } = await db.query<{ indexed: string; pending: string; failed: string; total: string }>(
+      `SELECT count(*) FILTER (WHERE f.state IN ('done', 'partial'))::text AS indexed,
+              count(*) FILTER (WHERE f.state IN ('pending', 'partial'))::text AS pending,
+              count(*) FILTER (WHERE f.state = 'failed')::text AS failed,
+              count(*)::text AS total
+       FROM files f JOIN drives d ON d.id = f.drive_id WHERE d.enabled`
     );
     const onboarded = (await getMeta(db, "onboarded")) === "1";
     const indexOnBattery = (await getMeta(db, "index_on_battery")) !== "0";
@@ -165,21 +224,26 @@ export class EngineHost {
     const progress: DriveProgress[] = [];
     for (const d of drives) {
       const live = this.driveProgress.get(d.id);
-      if (live) {
-        progress.push({ ...live, path: d.path, label: d.label });
+      if (live && d.enabled) {
+        progress.push({ ...live, path: d.path, label: d.label, enabled: d.enabled });
         continue;
       }
-      const counts = await db.query<{ done: string; total: string }>(
+      const counts = await db.query<{ done: string; total: string; retryable: string }>(
         `SELECT
            count(*) FILTER (WHERE state IN ('done'))::text AS done,
-           count(*)::text AS total
+           count(*)::text AS total,
+           count(*) FILTER (WHERE state IN ('pending', 'partial') OR
+             (state = 'failed' AND kind = 'video'))::text AS retryable
          FROM files WHERE drive_id = $1`,
         [d.id]
       );
       const done = Number(counts.rows[0]?.done ?? 0);
       const total = Number(counts.rows[0]?.total ?? 0);
+      const waiting = d.enabled && Number(counts.rows[0]?.retryable ?? 0) > 0 &&
+        ["idle", "loading", "downloading"].includes(this.model.status);
       progress.push({
         driveId: d.id,
+        enabled: d.enabled,
         label: d.label,
         path: d.path,
         done,
@@ -187,8 +251,7 @@ export class EngineHost {
         etaSec: null,
         fileName: null,
         state:
-          this.model.status === "downloading" || this.model.status === "loading"
-            ? "waiting"
+          waiting ? "waiting"
             : total === 0
               ? "idle"
               : done >= total
@@ -209,8 +272,10 @@ export class EngineHost {
         visual: this.embedder.ready && !this.embedder.mock && this.embedder.visual,
       },
       drives: progress,
-      filesIndexed: Number(indexed.rows[0]?.n ?? 0),
-      filesPending: Number(pending.rows[0]?.n ?? 0),
+      filesIndexed: Number(totals.indexed),
+      filesTotal: Number(totals.total),
+      filesPending: Number(totals.pending),
+      filesFailed: Number(totals.failed),
     };
   }
 
@@ -222,17 +287,28 @@ export class EngineHost {
   async addDrive(path: string, options: { label?: string; special?: DriveSpecial } = {}) {
     await this.open();
     const drive = await addDrive(this.db!, path, options);
+    await this.syncWatchedFolders();
+    this.emitStatus();
     return drive;
   }
 
   async removeDrive(id: number) {
     await this.open();
-    return removeDrive(this.db!, id);
+    const removed = await removeDrive(this.db!, id);
+    if (removed) {
+      this.driveProgress.delete(id);
+      this.queuedIndex.delete(id);
+      await this.syncWatchedFolders();
+      this.emitStatus();
+    }
+    return removed;
   }
 
   async setDriveEnabled(id: number, enabled: boolean) {
     await this.open();
     await setDriveEnabled(this.db!, id, enabled);
+    await this.syncWatchedFolders();
+    this.emitStatus();
   }
 
   async previewCounts(path: string): Promise<KindCounts> {
@@ -240,31 +316,43 @@ export class EngineHost {
     return this.indexer!.preview(path);
   }
 
-  async index(driveId?: number): Promise<void> {
+  async index(driveId?: number, retryFailures = true): Promise<void> {
     await this.open();
+    this.queuedIndex.set(driveId, retryFailures || this.queuedIndex.get(driveId) === true);
     if (this.indexing) return this.indexing;
     this.cancelled = false;
-    this.paused = false;
-    this.indexing = this.indexer!.run(driveId)
-      .catch((err) => {
-        console.error("[floodlight] index failed", err);
-      })
-      .finally(() => {
-        this.indexing = null;
-      });
+    this.indexing = (async () => {
+      while (!this.cancelled && this.queuedIndex.size > 0) {
+        const next = this.queuedIndex.has(undefined) ? undefined : this.queuedIndex.keys().next().value;
+        const retry = this.queuedIndex.get(next) ?? true;
+        if (next === undefined) this.queuedIndex.clear();
+        else this.queuedIndex.delete(next);
+        try {
+          await this.indexer!.run(next, retry);
+        } catch (err) {
+          console.error("[floodlight] index failed", err);
+        }
+      }
+    })().finally(() => {
+      this.indexing = null;
+    });
     return this.indexing;
   }
 
   pause(): void {
     this.paused = true;
     this.indexer?.pause();
-    this.emit({ phase: "status", paused: true, onBattery: this.options.isOnBattery?.() ?? false });
+    this.emitStatus();
   }
 
   resume(): void {
     this.paused = false;
     this.indexer?.resume();
-    this.emit({ phase: "status", paused: false, onBattery: this.options.isOnBattery?.() ?? false });
+    this.emitStatus();
+  }
+
+  private emitStatus(): void {
+    this.emit({ phase: "status", paused: this.paused, onBattery: this.options.isOnBattery?.() ?? false });
   }
 
   async search(options: SearchOptions): Promise<SearchHit[]> {
@@ -286,6 +374,7 @@ export class EngineHost {
     for (const d of input.drives) {
       await addDrive(this.db!, d.path, { label: d.label, special: d.special ?? null });
     }
+    await this.syncWatchedFolders();
     await setMeta(this.db!, "onboarded", "1");
     await setMeta(this.db!, "launch_at_login", input.launchAtLogin ? "1" : "0");
     await setMeta(this.db!, "index_on_battery", input.indexOnBattery ? "1" : "0");
@@ -307,13 +396,14 @@ export class EngineHost {
 
   async needsOnboarding(): Promise<boolean> {
     await this.open();
-    const flag = await getMeta(this.db!, "onboarded");
-    if (flag === "1") return false;
-    return !(await hasAnyDrive(this.db!));
+    return (await getMeta(this.db!, "onboarded")) !== "1";
   }
 
   async close(): Promise<void> {
     this.cancelled = true;
+    this.queuedIndex.clear();
+    for (const { stop } of this.watched.values()) stop();
+    this.watched.clear();
     if (this.db) {
       await this.db.close();
       this.db = null;

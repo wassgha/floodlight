@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import FileKindIcon, { kindTint } from "./FileKindIcon";
 import { previewUrlFor, resolvePreviewUrl } from "@/lib/files/web-folder";
+import { pdfThumbnail } from "@/lib/files/pdf-thumbnail";
 import type { FileKind } from "@/lib/index/types";
 
 function desktopMediaUrl(path: string): string | null {
@@ -75,13 +76,19 @@ export default function FilePreview({
   kind,
   size,
   className,
+  pdfPage = 1,
+  fit = "cover",
+  interactive = false,
 }: {
   path: string;
   kind: FileKind;
+  pdfPage?: number;
+  fit?: "cover" | "contain";
+  interactive?: boolean;
   size: number;
   className?: string;
 }) {
-  const wantsMedia = kind === "image" || kind === "screenshot" || kind === "video";
+  const wantsMedia = kind === "image" || kind === "screenshot" || kind === "video" || kind === "pdf" || (interactive && kind === "audio");
   const host = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedPath, setFailedPath] = useState<string | null>(null);
@@ -91,7 +98,7 @@ export default function FilePreview({
   const freezeGif = isGifPath(path);
   const playInline = size >= 36;
   const box = className ?? "h-16 w-16 rounded-lg object-cover";
-  const fill = "h-full w-full object-cover";
+  const fill = `h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"}`;
   const markFailed = () => setFailedPath(path);
 
   useEffect(() => {
@@ -124,6 +131,19 @@ export default function FilePreview({
   const blobUrl = resolved?.path === path ? resolved.url : syncUrl;
   const url = desktopUrl ?? blobUrl;
   const showMedia = Boolean(wantsMedia && visible && !failed && url);
+  const [thumbnail, setThumbnail] = useState<{ url: string; page: number; src: string } | null>(null);
+  useEffect(() => {
+    if (kind !== "pdf" || !showMedia || !url) return;
+    let active = true;
+    void pdfThumbnail(url, pdfPage, size >= 36 ? 480 : 128).then((src) => {
+      if (active) setThumbnail({ url, page: pdfPage, src });
+    }).catch(() => {
+      if (active) setFailedPath(path);
+    });
+    return () => { active = false; };
+  }, [kind, showMedia, url, path, pdfPage, size]);
+
+  const pdfSrc = thumbnail && thumbnail.url === url && thumbnail.page === pdfPage ? thumbnail.src : null;
 
   return (
     <span
@@ -146,13 +166,17 @@ export default function FilePreview({
             className={fill}
           />
         )
+      ) : showMedia && kind === "pdf" && pdfSrc ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={pdfSrc} alt="" className="h-full w-full object-contain" />
       ) : showMedia && url && kind === "video" ? (
         <video
           src={url}
-          muted
+          muted={!interactive}
+          controls={interactive}
           playsInline
-          autoPlay={playInline}
-          loop={playInline}
+          autoPlay={playInline && !interactive}
+          loop={playInline && !interactive}
           preload="metadata"
           onLoadedMetadata={(event) => {
             if (playInline) return;
@@ -167,6 +191,8 @@ export default function FilePreview({
           onError={markFailed}
           className={fill}
         />
+      ) : showMedia && url && kind === "audio" ? (
+        <audio src={url} controls preload="metadata" className="w-full px-3" />
       ) : (
         <FileKindIcon kind={kind} size={size} />
       )}

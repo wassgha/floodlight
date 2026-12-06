@@ -69,4 +69,14 @@ await build({
   ],
 });
 
+await build({
+  entryPoints: ["lib/files/video-decoder.ts"],
+  outfile: "electron-dist/video-decoder.js",
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  globalName: "FloodlightVideo",
+  minify: true,
+});
+
 console.log("[build-electron] wrote electron-dist/main.js + preload.js + index-host.js");

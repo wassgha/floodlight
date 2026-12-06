@@ -55,6 +55,11 @@ npm test               # i18n, search, engine, CLI tests
 npx floodlight --help  # same on-disk index as the desktop app
 ```
 
+The desktop app indexes videos Chromium can decode without a separate FFmpeg
+install. FFmpeg supports additional codecs when installed and is used by the
+standalone CLI. Floodlight checks PATH and common macOS package-manager locations.
+Set `FLOODLIGHT_FFMPEG` to the executable path for a custom installation.
+
 For desktop packaging, signing, and cutting releases, see
 [RELEASING.md](./RELEASING.md).
 
@@ -68,7 +73,9 @@ Nothing about your files is uploaded. Crash reports and anonymous usage stats ar
 
 ## Browser support
 
-A Chromium-based browser is recommended for the web app (folder access via the File System Access API). The desktop app bundles Chromium via Electron.
+A Chromium-based browser is recommended for the web app (folder access via the File System Access API). The desktop app bundles Chromium via Electron. Web video indexing works for
+files the browser can play, with indexing and frame extraction staying on-device.
+Pick the folder again after a reload to give the browser access to the files.
 
 ## Telemetry
 

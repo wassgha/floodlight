@@ -127,7 +127,7 @@ export async function getMeta(db: EngineDb, key: string): Promise<string | null>
 }
 
 export async function setMeta(
-  db: EngineDb,
+  db: Pick<EngineDb, "query">,
   key: string,
   value: string
 ): Promise<void> {

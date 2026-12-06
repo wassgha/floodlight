@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { FolderPlus } from "lucide-react";
+import { AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
+import { useDisplayPath } from "@/hooks/useDisplayPath";
 import { LogoGlyph } from "./LogoMark";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
@@ -36,8 +37,9 @@ interface Candidate {
   files?: File[];
 }
 
-export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
+export default function OnboardingWizard({ onDone, standalone = false }: { onDone: () => void; standalone?: boolean }) {
   const { t } = useI18n();
+  const displayPath = useDisplayPath();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [launchAtLogin, setLaunchAtLogin] = useState(true);
@@ -75,11 +77,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
     rememberWebFolder(folder);
     let counts: KindCounts | null = null;
     try {
-      await indexClient.addDrive(folder.path, {
-        label: folder.name,
-        files: folder.files,
-      });
-      counts = await indexClient.previewCounts(folder.path);
+      counts = await indexClient.previewCounts(folder.path, folder.files);
     } catch {
       counts = null;
     }
@@ -142,7 +140,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className={standalone ? "w-full max-w-lg" : "w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"}>
         <LogoGlyph size={36} className="text-zinc-800 dark:text-zinc-100" />
         {step === 1 ? (
           <>
@@ -180,15 +178,19 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }) {
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium">{c.label}</span>
-                      <span className="block truncate text-[11px] text-zinc-400">{c.path}</span>
+                      <span title={c.path} className="block truncate text-[11px] text-zinc-400">{displayPath(c.path)}</span>
                       {c.counts ? (
-                        <span className="mt-0.5 block text-[11px] text-zinc-500">
-                          {t("onboard.counts", {
+                        <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-zinc-500"
+                          aria-label={t("onboard.counts", {
                             photos: c.counts.image + c.counts.screenshot,
                             docs: c.counts.pdf + c.counts.doc,
                             media: c.counts.audio + c.counts.video,
                             eta: Math.max(1, Math.round(c.counts.etaSec / 60)),
-                          })}
+                          })} role="img">
+                          <span className="inline-flex items-center gap-1"><Images size={13} />{c.counts.image + c.counts.screenshot}</span>
+                          <span className="inline-flex items-center gap-1"><FileText size={13} />{c.counts.pdf + c.counts.doc}</span>
+                          <span className="inline-flex items-center gap-1"><AudioLines size={13} />{c.counts.audio + c.counts.video}</span>
+                          <span className="inline-flex items-center gap-1"><Clock3 size={13} />~{Math.max(1, Math.round(c.counts.etaSec / 60))}m</span>
                         </span>
                       ) : null}
                     </span>

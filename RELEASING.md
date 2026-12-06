@@ -8,6 +8,9 @@ The app's auto-updater (`electron/updater.ts`) reads those manifests straight
 from the release — there is no separate update server to maintain.
 
 The desktop build packages the Next.js **static export** (`out/`) inside Electron.
+Before packaging each architecture, `scripts/package-node.mjs` downloads and
+verifies the pinned Node runtime for the index worker. The runtime and its license
+are included in the app resources.
 
 ## Cutting a release
 

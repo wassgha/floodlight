@@ -19,6 +19,7 @@
 
 # electron compile + electron-builder packages
 /electron-dist/
+/build/.node-runtime/
 /dist/
 
 # Locally-served models (GGUF / ONNX weights). Hundreds of MB, reproducible

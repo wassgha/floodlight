@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  ChevronLeft,
   ChevronRight,
   FolderOpen,
+  Plus,
   Grid2x2,
   List as ListIcon,
   Search,
-  FolderUp,
   X,
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
@@ -18,19 +19,21 @@ import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
 import OnboardingWizard from "./OnboardingWizard";
 import IndexProgress from "./IndexProgress";
-import { DriveIndexRing, driveProgressForPath, isModelDownloading } from "./IndexRing";
+import UnmountButton from "./UnmountButton";
+import { DriveIndexRing, driveProgressForPath } from "./IndexRing";
 import { useI18n } from "./I18nProvider";
 import { indexClient } from "@/lib/index/client";
 import { useIndexStatus } from "@/lib/index/use-index";
-import { subscribeWebFolder } from "@/lib/files/web-folder";
+import { folderBreadcrumbs, folderContains } from "@/lib/files/breadcrumbs";
 import { getFileSource } from "@/lib/files/source";
-import type { DriveProgress, DriveRow, SearchHit } from "@/lib/engine/types";
+import type { DriveProgress, DriveRow, ModelProgress, SearchHit } from "@/lib/engine/types";
 import { useWindowChrome } from "@/hooks/useWindowChrome";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { formatRelativeTime, type Translate } from "@/lib/i18n";
 import { isElectron } from "@/lib/platform";
 import { canPickFolder, useAppStore } from "@/lib/store";
-import { isTypingTarget, modifierSymbol } from "@/lib/keyboard";
+import SearchShortcut from "./SearchShortcut";
+import { isTypingTarget } from "@/lib/keyboard";
 import type { FileEntry, SpecialFolder } from "@/lib/files/types";
 import type { MenuCommand } from "@/types/floodlight-desktop";
 
@@ -44,9 +47,8 @@ const LOCATION_KEYS: Record<SpecialFolder, "files.home" | "files.desktop" | "fil
   music: "files.music",
 };
 
-function crumbParts(path: string): string[] {
-  return path.replace(/\\/g, "/").split("/").filter(Boolean);
-}
+const NAV_BUTTON =
+  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 enabled:hover:bg-zinc-100 disabled:opacity-40 dark:enabled:hover:bg-zinc-800";
 
 export default function FileBrowser() {
   const { t, locale } = useI18n();
@@ -54,12 +56,21 @@ export default function FileBrowser() {
   const store = useAppStore();
   const pickerOk = canPickFolder();
   const index = useIndexStatus();
-  const [inlineQuery, setInlineQuery] = useState("");
   const [onboardingNeeded, setOnboardingNeeded] = useState(false);
-  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
-  const folderLabel = store.path
-    ? store.path.split(/[/\\]/).filter(Boolean).at(-1) ?? store.path
+  const breadcrumbNav = useRef<HTMLElement>(null);
+  const { openPath, path, setSearchOpen } = store;
+
+  useEffect(() => {
+    const nav = breadcrumbNav.current;
+    if (nav) nav.scrollLeft = nav.scrollWidth;
+  }, [path]);
+  const folderLabel = path
+    ? path.split(/[/\\]/).filter(Boolean).at(-1) ?? store.volumeName ?? path
     : null;
+
+  useEffect(() => {
+    window.floodlightDesktop?.setSearchFolder?.(path && folderLabel ? { path, label: folderLabel } : null);
+  }, [path, folderLabel]);
 
   useEffect(() => {
     const desktop = window.floodlightDesktop;
@@ -68,14 +79,18 @@ export default function FileBrowser() {
         void store.pickFolder();
       };
     }
+    let finishedHere = false;
     const finishOnboard = () => {
+      finishedHere = true;
       setOnboardingNeeded(false);
-      void indexClient.listDrives().then((rows) => {
+      void (async () => {
+        await store.boot({ openFolder: false });
+        const rows = await indexClient.listDrives();
         const drives = rows as DriveRow[];
         const first = drives[0];
         if (first) void store.openPath(first.path, first.label);
-        else void store.boot();
-      });
+        else if (!useAppStore.getState().path) void store.boot();
+      })();
     };
     const unsub = desktop?.onMenuCommand((command: MenuCommand) => {
       if (command.type === "open-path") void store.openPath(command.path);
@@ -101,7 +116,7 @@ export default function FileBrowser() {
           }
         }
       }
-      if (cancelled) return;
+      if (cancelled || finishedHere) return;
       if (needed) {
         setOnboardingNeeded(true);
         await store.boot({ openFolder: false });
@@ -120,64 +135,29 @@ export default function FileBrowser() {
   }, []);
 
   useEffect(() => {
-    if (onboardingNeeded && !store.path) return;
-    return subscribeWebFolder((folder) => {
-      setOnboardingNeeded(false);
-      void indexClient.ingestFolder(folder);
-      void store.openPath(folder.path, folder.name);
-    });
-  }, [onboardingNeeded, store, store.path]);
-
-  useEffect(() => {
     if (isElectron) return;
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) {
-        if (event.key === "Escape") store.setSearchOpen(false);
-        return;
-      }
+      if (isTypingTarget(event.target)) return;
       const mod = event.metaKey || event.ctrlKey;
-      if (mod && event.key.toLowerCase() === "k") {
+      if (mod && event.shiftKey && !event.altKey && event.code === "Space") {
         event.preventDefault();
-        store.setSearchOpen(true);
+        setSearchOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store]);
+  }, [setSearchOpen]);
 
-  useEffect(() => {
-    const trimmed = inlineQuery.trim();
-    if (!trimmed) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const next = await indexClient.search(trimmed, {
-            limit: 60,
-            pathPrefix: store.path,
-          });
-          if (!cancelled) setSearchHits(next);
-        } catch {
-          if (!cancelled) setSearchHits([]);
-        }
-      })();
-    }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [inlineQuery, store.path]);
-
-  const visible = useMemo(() => {
-    if (inlineQuery.trim()) return searchHits.map(hitToEntry);
-    return store.entries;
-  }, [inlineQuery, searchHits, store.entries]);
-
-  const crumbs = store.path ? crumbParts(store.path) : [];
-  const modelDownloading = isModelDownloading(index);
-
+  const visible = store.entries;
+  const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
+  const favorites = store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }));
+  const mounted = index.drives.filter((drive) => drive.enabled !== false && drive.path);
+  const coveringMount = path && mounted
+    .filter((drive) => folderContains(drive.path, path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  const showMountPrompt = Boolean(path && index.ready && !store.loading && !store.needsGrant && !coveringMount);
   async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
-    if (loc != null && window.floodlightDesktop?.openAt) {
+    if (loc != null && hit.kind !== "pdf" && window.floodlightDesktop?.openAt) {
       await window.floodlightDesktop.openAt(hit.path, loc);
       return;
     }
@@ -185,15 +165,7 @@ export default function FileBrowser() {
       await store.openEntry(hit);
       return;
     }
-    await getFileSource()?.open(hit.path);
-  }
-
-  async function revealHit(hit: SearchHit | FileEntry) {
-    if ("isDirectory" in hit) {
-      await store.revealEntry(hit);
-      return;
-    }
-    await getFileSource()?.reveal(hit.path);
+    await getFileSource()?.open(hit.path, hit.kind === "pdf" ? loc ?? undefined : undefined);
   }
 
   return (
@@ -202,24 +174,56 @@ export default function FileBrowser() {
       <header
         className={`flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80 ${
           chrome.draggable ? "app-drag" : ""
-        } ${chrome.trafficLights ? "pl-[5.25rem]" : ""}`}
+        } ${chrome.trafficLights ? "pl-[5.875rem]" : ""}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <LogoGlyph size={22} className="app-no-drag shrink-0 text-zinc-800 dark:text-zinc-100" />
-          <span className="hidden text-[13px] font-medium tracking-tight sm:inline">
-            {t("app.name")}
+          <span role="img" aria-label={t("app.name")} className="shrink-0">
+            <LogoGlyph size={18} className="text-zinc-800 dark:text-zinc-100" />
           </span>
+          <div className="app-no-drag ml-1 flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => void store.moveHistory(-1)}
+              disabled={store.loading || store.historyIndex <= 0}
+              className={NAV_BUTTON}
+              title={t("common.back")}
+              aria-label={t("common.back")}
+            >
+              <ChevronLeft size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void store.moveHistory(1)}
+              disabled={store.loading || store.historyIndex >= store.history.length - 1}
+              className={NAV_BUTTON}
+              title={t("files.forward")}
+              aria-label={t("files.forward")}
+            >
+              <ChevronRight size={17} />
+            </button>
+          </div>
           {crumbs.length > 0 ? (
             <nav
-              className="app-no-drag ml-2 hidden min-w-0 items-center gap-1 overflow-hidden text-[12px] text-zinc-500 md:flex"
-              aria-label={t("files.name")}
+              ref={breadcrumbNav}
+              className="app-no-drag flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] text-[12px] text-zinc-500"
+              aria-label={t("files.path")}
             >
-              {crumbs.slice(-4).map((part, i, arr) => (
-                <span key={`${part}-${i}`} className="flex min-w-0 items-center gap-1">
-                  {i > 0 ? <ChevronRight size={12} className="shrink-0 opacity-50" /> : null}
-                  <span className={i === arr.length - 1 ? "truncate font-medium text-zinc-700 dark:text-zinc-200" : "truncate"}>
-                    {part}
-                  </span>
+              {crumbs.map((crumb, i) => (
+                <span key={crumb.path} className="flex shrink-0 items-center gap-1">
+                  {i > 0 ? <ChevronRight size={12} className="opacity-50" aria-hidden="true" /> : null}
+                  {i === crumbs.length - 1 ? (
+                    <span aria-current="location" className="px-1 font-medium text-zinc-700 dark:text-zinc-200">
+                      {crumb.label}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rounded px-1 py-1 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                      onClick={() => void store.openPath(crumb.path, crumb.label)}
+                    >
+                      {crumb.label}
+                    </button>
+                  )}
                 </span>
               ))}
             </nav>
@@ -230,15 +234,15 @@ export default function FileBrowser() {
             type="button"
             onClick={() => void store.pickFolder()}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800"
-            title={t("files.chooseFolder")}
-            aria-label={t("files.chooseFolder")}
+            title={t("settings.addDrive")}
+            aria-label={t("settings.addDrive")}
           >
             <FolderOpen size={16} />
           </button>
           <button
             type="button"
             onClick={() => {
-              if (isElectron) window.floodlightDesktop?.showSearch();
+              if (isElectron) window.floodlightDesktop?.showSearch(true);
               else store.setSearchOpen(true);
             }}
             aria-label={t("common.search")}
@@ -247,9 +251,7 @@ export default function FileBrowser() {
           >
             <Search size={13} />
             <span className="hidden sm:inline">{t("common.search")}</span>
-            <kbd className="hidden rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-400 sm:inline dark:bg-zinc-800">
-              {modifierSymbol()}K
-            </kbd>
+            <SearchShortcut className="max-lg:hidden" />
           </button>
           <SettingsMenu />
         </div>
@@ -257,131 +259,63 @@ export default function FileBrowser() {
 
       <div className="flex min-h-0 flex-1">
         <aside
-          className={`w-[15.5rem] shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 dark:border-zinc-800 dark:bg-zinc-950/40 ${
-            onboardingNeeded && !isElectron ? "hidden" : "hidden md:flex"
+          className={`w-48 shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 lg:w-[15.5rem] dark:border-zinc-800 dark:bg-zinc-950/40 ${
+            isElectron ? "flex" : onboardingNeeded ? "hidden" : "hidden md:flex"
           }`}
         >
-          <div className="px-3 pt-4 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
-            {t("files.locations")}
-          </div>
-          <div className="flex flex-col gap-0.5 px-2">
-            {store.locations.map((loc) => (
-              <button
-                key={loc.id}
-                type="button"
-                onClick={() => void store.openPath(loc.path, t(LOCATION_KEYS[loc.id]))}
-                className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
-                  store.path === loc.path
-                    ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
-                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
-                }`}
-              >
-                <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
-                <span className="min-w-0 flex-1 truncate">{t(LOCATION_KEYS[loc.id])}</span>
-                <DriveIndexRing
-                  progress={driveProgressForPath(loc.path, index.drives)}
-                  waiting={
-                    modelDownloading &&
-                    index.drives.some((d) => d.path === loc.path)
-                  }
-                />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => void store.pickFolder()}
-              className="mt-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
-            >
-              <FolderOpen size={15} />
-              {t("files.chooseFolder")}
-            </button>
-          </div>
-          {store.recents.length > 0 || index.drives.length > 0 ? (
-            <div className="mt-4 px-2">
-              <div className="px-1 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
-                {t("files.openFolder")}
-              </div>
-              {store.recents.slice(0, 6).map((recent) => (
-                <button
-                  key={recent.id}
-                  type="button"
-                  onClick={() => void store.openPath(recent.id, recent.name)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
-                    store.path === recent.id
-                      ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
-                      : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
-                  }`}
-                >
-                  <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
-                  <span className="min-w-0 flex-1 truncate">{recent.name}</span>
-                  <DriveIndexRing
-                    progress={driveProgressForPath(recent.id, index.drives)}
-                    waiting={
-                      modelDownloading &&
-                      index.drives.some((d) => d.path === recent.id)
-                    }
-                  />
-                </button>
-              ))}
-              {index.drives
-                .filter((d) => d.path && !store.recents.some((r) => r.id === d.path))
-                .map((d) => (
-                  <button
-                    key={`drive-${d.driveId}`}
-                    type="button"
-                    onClick={() => void store.openPath(d.path, d.label)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${
-                      store.path === d.path
-                        ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
-                        : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
-                    }`}
-                  >
-                    <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
-                    <span className="min-w-0 flex-1 truncate">{d.label}</span>
-                    <DriveIndexRing progress={d} waiting={modelDownloading} />
-                  </button>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            <section>
+              <h2 className="px-1 pt-4 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
+                {t("files.locations")}
+              </h2>
+              <div className="flex flex-col gap-0.5">
+                {favorites.map((loc) => (
+                  <SidebarFolder key={loc.id} label={loc.label} selected={path === loc.path}
+                    onClick={() => void openPath(loc.path, loc.label)} />
                 ))}
-            </div>
-          ) : null}
-          <IndexProgress />
+              </div>
+            </section>
+            <section>
+              <h2 className="px-1 pt-5 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
+                {t("files.mounted")}
+              </h2>
+              <div className="flex flex-col gap-0.5">
+                {!index.ready ? (
+                  <div role="status" className="flex flex-col gap-0.5 motion-safe:animate-pulse">
+                    <span className="sr-only">{t("common.loading")}</span>
+                    {[0, 1].map((row) => (
+                      <div key={row} aria-hidden="true" className="flex h-8 items-center gap-2 px-2">
+                        <span className="size-4 rounded bg-zinc-200 dark:bg-zinc-800" />
+                        <span className="h-3 w-20 rounded bg-zinc-200 dark:bg-zinc-800" />
+                      </div>
+                    ))}
+                  </div>
+                ) : mounted.map((drive) => (
+                  <SidebarFolder
+                    key={drive.driveId}
+                    label={drive.label}
+                    selected={Boolean(coveringMount && coveringMount.driveId === drive.driveId)}
+                    progress={drive}
+                    model={index.model}
+                    onClick={() => void openPath(drive.path, drive.label)}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={() => void store.pickFolder()}
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  {t("settings.addDrive")}
+                </button>
+              </div>
+            </section>
+          </div>
+          <IndexProgress status={index} />
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-2 border-b border-zinc-200/70 px-4 py-2 dark:border-zinc-800">
-            <button
-              type="button"
-              onClick={() => void store.goUp()}
-              disabled={!store.path}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
-              title={t("files.up")}
-              aria-label={t("files.up")}
-            >
-              <FolderUp size={16} />
-            </button>
-            <div className="relative min-w-0 flex-1">
-              <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-zinc-400" />
-              <input
-                value={inlineQuery}
-                onChange={(e) => setInlineQuery(e.target.value)}
-                placeholder={t("search.placeholder")}
-                className="h-8 w-full rounded-lg border border-zinc-200 bg-white pr-[7.5rem] pl-8 text-[13px] outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900"
-              />
-              {folderLabel ? (
-                <button
-                  type="button"
-                  onClick={() => store.clearFolder()}
-                  title={t("search.clearFolder")}
-                  className="absolute top-1/2 right-1 flex max-w-[7rem] -translate-y-1/2 items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                >
-                  <span className="truncate">{t("search.inFolder", { folder: folderLabel })}</span>
-                  <X size={10} className="shrink-0 opacity-70" />
-                </button>
-              ) : (
-                <span className="absolute top-1/2 right-2 -translate-y-1/2 text-[10px] text-zinc-400">
-                  {t("search.everywhere")}
-                </span>
-              )}
-            </div>
+          <div className="flex items-center justify-end gap-2 border-b border-zinc-200/70 px-4 py-2 dark:border-zinc-800">
             <div className="flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
               <button
                 type="button"
@@ -406,27 +340,13 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {store.error ? (
-            <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
-              <span>{t(store.error)}</span>
-              <button
-                type="button"
-                onClick={() => void store.pickFolder()}
-                className="shrink-0 font-medium underline"
-              >
-                {t("files.chooseFolder")}
-              </button>
-            </div>
-          ) : null}
-          {store.needsGrant ? (
-            <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[12px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-              <span>{t("files.grantAccess")}</span>
-              <button
-                type="button"
-                onClick={() => void store.pickFolder()}
-                className="shrink-0 font-medium underline"
-              >
-                {t("files.chooseFolder")}
+          {showMountPrompt && path ? (
+            <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[12px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+              <span>{t("files.indexPrompt")}</span>
+              <button type="button" onClick={() => void store.mountFolder(path, folderLabel ?? undefined)}
+                disabled={Boolean(store.mountingPath)}
+                className="rounded-md bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">
+                {t("files.indexFolder")}
               </button>
             </div>
           ) : null}
@@ -457,32 +377,10 @@ export default function FileBrowser() {
                 });
               }}
             />
-          ) : inlineQuery.trim() && visible.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
-              {t("search.noResults")}
-            </div>
-          ) : inlineQuery.trim() ? (
-            store.view === "grid" ? (
-              <Grid
-                entries={visible}
-                drives={index.drives}
-                waiting={modelDownloading}
-                onOpen={(e) => void store.openEntry(e)}
-              />
-            ) : (
-              <List
-                entries={visible}
-                drives={index.drives}
-                waiting={modelDownloading}
-                onOpen={(e) => void store.openEntry(e)}
-                locale={locale}
-                t={t}
-              />
-            )
           ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
-              onPick={() => void store.pickFolder()}
+              onPick={() => void store.pickFolder(false)}
             />
           ) : store.loading ? (
             <div className="flex flex-1 items-center justify-center text-zinc-400">
@@ -490,20 +388,20 @@ export default function FileBrowser() {
             </div>
           ) : visible.length === 0 ? (
             <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
-              {inlineQuery ? t("search.noResults") : t("files.emptyFolder")}
+              {t("files.emptyFolder")}
             </div>
           ) : store.view === "grid" ? (
             <Grid
               entries={visible}
               drives={index.drives}
-              waiting={modelDownloading}
+              model={index.model}
               onOpen={(e) => void store.openEntry(e)}
             />
           ) : (
             <List
               entries={visible}
               drives={index.drives}
-              waiting={modelDownloading}
+              model={index.model}
               onOpen={(e) => void store.openEntry(e)}
               locale={locale}
               t={t}
@@ -517,14 +415,35 @@ export default function FileBrowser() {
                 : t("files.itemsPlural", { count: visible.length })}
             </span>
             {isElectron ? (
-              <span>{t("search.shortcutHint", { mod: modifierSymbol() })}</span>
+              <SearchShortcut />
             ) : null}
           </footer>
         </main>
       </div>
 
+      {store.error || store.accessPath ? (
+        <div className="fixed right-4 bottom-4 z-40 flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-zinc-200 bg-white p-3 text-[13px] text-zinc-800 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+          <div className="min-w-0 flex-1">
+            <div role="status">
+              <p>{t(store.error ?? "files.grantAccess")}</p>
+              {store.accessPath ? <p className="mt-0.5 truncate text-[11px] text-zinc-500" title={store.accessPath}>{store.accessPath}</p> : null}
+            </div>
+            {store.accessPath ? (
+              <button type="button" onClick={() => void store.retryFolderAccess()}
+                className="mt-2 rounded-md bg-zinc-100 px-2.5 py-1 font-medium hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">
+                {t("files.requestAccess")}
+              </button>
+            ) : null}
+          </div>
+          <button type="button" aria-label={t("common.close")} onClick={store.dismissNotice}
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+            <X size={14} />
+          </button>
+        </div>
+      ) : null}
+
       {!isElectron && store.searchOpen ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/40 px-4 pt-[12vh] backdrop-blur-sm dark:bg-black/50">
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/40 px-4 pt-[12vh] backdrop-blur-md dark:bg-black/50">
           <button
             type="button"
             className="absolute inset-0 cursor-default"
@@ -543,10 +462,6 @@ export default function FileBrowser() {
                 store.setSearchOpen(false);
                 void openHit(hit, loc);
               }}
-              onReveal={(hit) => {
-                store.setSearchOpen(false);
-                void revealHit(hit);
-              }}
             />
           </div>
         </div>
@@ -555,18 +470,31 @@ export default function FileBrowser() {
   );
 }
 
-function hitToEntry(hit: SearchHit): FileEntry {
-  const name = hit.name || hit.path.replace(/\\/g, "/").split("/").pop() || hit.path;
-  const dot = name.lastIndexOf(".");
-  return {
-    name,
-    path: hit.path,
-    isDirectory: hit.kind === "folder",
-    size: hit.size ?? 0,
-    mtime: hit.mtime ?? 0,
-    extension: dot > 0 ? name.slice(dot + 1).toLowerCase() : "",
-    kind: hit.kind,
-  };
+function SidebarFolder({ label, selected, progress, model, onClick }: {
+  label: string;
+  selected: boolean;
+  progress?: DriveProgress;
+  model?: ModelProgress;
+  onClick: () => void;
+}) {
+  return (
+    <div className={`flex min-w-0 items-center gap-1 rounded-lg text-[13px] ${progress ? "pr-1" : ""} ${
+      selected ? "bg-zinc-200/70 font-medium dark:bg-zinc-800"
+        : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+    }`}>
+      <button type="button" aria-current={selected ? "location" : undefined} onClick={onClick}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left">
+        <FileKindIcon kind="folder" size={15} className={`shrink-0 ${kindTint("folder")}`} />
+        <span className="truncate">{label}</span>
+      </button>
+      {progress ? (
+        <>
+          <DriveIndexRing progress={progress} model={model} />
+          <UnmountButton drive={progress} />
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 function EmptyState({
@@ -602,14 +530,14 @@ function EmptyState({
 function List({
   entries,
   drives,
-  waiting = false,
+  model,
   onOpen,
   locale,
   t,
 }: {
   entries: FileEntry[];
   drives: DriveProgress[];
-  waiting?: boolean;
+  model: ModelProgress;
   onOpen: (entry: FileEntry) => void;
   locale: string;
   t: Translate;
@@ -644,9 +572,7 @@ function List({
                 {entry.isDirectory ? (
                   <DriveIndexRing
                     progress={driveProgressForPath(entry.path, drives)}
-                    waiting={
-                      waiting && drives.some((d) => d.path === entry.path)
-                    }
+                    model={model}
                   />
                 ) : null}
               </td>
@@ -670,40 +596,42 @@ function List({
 function Grid({
   entries,
   drives,
-  waiting = false,
+  model,
   onOpen,
 }: {
   entries: FileEntry[];
   drives: DriveProgress[];
-  waiting?: boolean;
+  model: ModelProgress;
   onOpen: (entry: FileEntry) => void;
 }) {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] content-start gap-3 overflow-auto p-4 scrollbar-thin">
       {entries.map((entry) => (
-        <button
-          key={entry.path}
-          type="button"
-          onClick={() => onOpen(entry)}
-          className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
-        >
-          <FilePreview
-            path={entry.path}
-            kind={entry.isDirectory ? "folder" : entry.kind}
-            size={32}
-            className="h-16 w-16 rounded-lg object-cover"
-          />
-          <span className="flex w-full items-start justify-center gap-1">
-            <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
-            {entry.isDirectory ? (
-              <DriveIndexRing
-                progress={driveProgressForPath(entry.path, drives)}
-                waiting={waiting && drives.some((d) => d.path === entry.path)}
-                size={14}
-              />
-            ) : null}
-          </span>
-        </button>
+        <div key={entry.path} className="relative min-w-0">
+          <button
+            type="button"
+            onClick={() => onOpen(entry)}
+            className="flex w-full flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
+          >
+            <FilePreview
+              path={entry.path}
+              kind={entry.isDirectory ? "folder" : entry.kind}
+              size={32}
+              className="h-16 w-16 rounded-lg object-cover"
+            />
+            <span className="flex w-full items-start justify-center gap-1">
+              <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
+              {entry.isDirectory ? (
+                <DriveIndexRing
+                  progress={driveProgressForPath(entry.path, drives)}
+                  model={model}
+                  focusable={false}
+                  size={14}
+                />
+              ) : null}
+            </span>
+          </button>
+        </div>
       ))}
     </div>
   );

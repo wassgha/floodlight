@@ -9,13 +9,24 @@ export type MenuCommand =
   | { type: "open-settings" }
   | { type: "onboard-done" };
 
+export interface SearchFolder {
+  path: string;
+  label: string;
+}
+
 export interface FloodlightDesktopFs {
   special: (name: SpecialFolder) => Promise<FsResult<{ path: string }>>;
   list: (dirPath: string) => Promise<FsResult<{ entries: unknown[]; path: string }>>;
   parent: (filePath: string) => Promise<FsResult<{ path: string | null }>>;
   open: (filePath: string) => Promise<FsResult>;
   reveal: (filePath: string) => Promise<FsResult>;
-  pickFolder: () => Promise<FsResult<{ path: string; name: string }>>;
+  volumeName?: () => Promise<string | null>;
+  pickFolder: (defaultPath?: string) => Promise<FsResult<{ path: string; name: string }>>;
+}
+
+export interface SearchContext {
+  folder: SearchFolder | null;
+  startInFolder: boolean;
 }
 
 export interface FloodlightDesktop {
@@ -32,7 +43,10 @@ export interface FloodlightDesktop {
   isFullScreen: () => Promise<boolean>;
   onFullScreenChange: (callback: (value: boolean) => void) => () => void;
   hideSearch: () => void;
-  showSearch: () => void;
+  showSearch: (startInFolder?: boolean) => void;
+  resizeSearch: (height: number) => void;
+  setSearchFolder: (folder: SearchFolder | null) => void;
+  getSearchContext: () => Promise<SearchContext>;
   openSettings: () => void;
   openOnboard: () => void;
   finishOnboard: () => void;
@@ -45,7 +59,7 @@ export interface FloodlightDesktop {
     invoke: (type: string, payload?: unknown) => Promise<unknown>;
     onEvent: (callback: (event: unknown) => void) => () => void;
   };
-  openAt?: (filePath: string, seconds: number) => Promise<FsResult>;
+  openAt?: (filePath: string, location: number) => Promise<FsResult>;
 }
 
 declare global {

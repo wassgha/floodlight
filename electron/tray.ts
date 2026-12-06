@@ -3,12 +3,12 @@ import {
   Tray,
   app,
   nativeImage,
-  type MenuItem,
   type MenuItemConstructorOptions,
   type NativeImage,
 } from "electron";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { EngineStatus } from "../lib/engine/types";
 import { invokeIndex, onIndexHostEvent } from "./index-ipc";
 import { desktopText as t } from "./locale";
 import { checkForUpdatesNow } from "./updater";
@@ -19,30 +19,11 @@ export interface TrayActions {
   showSettings: () => void;
 }
 
-interface TrayDrive {
-  label: string;
-  path: string;
-  state: string;
-  done: number;
-  total: number;
-}
-
-interface TrayStatus {
-  filesIndexed: number;
-  filesPending: number;
-  paused: boolean;
-  drives: TrayDrive[];
-}
-
 let tray: Tray | null = null;
 let menu: Menu | null = null;
 let actions: TrayActions | null = null;
-let lastStatus: TrayStatus = {
-  filesIndexed: 0,
-  filesPending: 0,
-  paused: false,
-  drives: [],
-};
+let lastStatus: EngineStatus | null = null;
+let requestId = 0;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pullTimer: ReturnType<typeof setTimeout> | null = null;
 let lastTooltip = "";
@@ -63,33 +44,30 @@ function trayIcon(): NativeImage {
   return nativeImage.createEmpty();
 }
 
-function indexingDrive(): TrayDrive | null {
-  return (
-    lastStatus.drives.find(
-      (d) => d.state === "indexing" || d.state === "crawling" || d.state === "waiting"
-    ) ?? null
-  );
-}
-
-function folderLabel(): string | null {
-  const drive = indexingDrive() ?? lastStatus.drives[0];
-  return drive?.label || null;
-}
-
-function progressLabel(): string {
+function indexedLabel(): string {
+  if (!lastStatus) return t("preparingIndex");
   const indexed = lastStatus.filesIndexed;
-  const drive = indexingDrive();
-  const totalFromDrive = drive && drive.total > 0 ? drive.total : 0;
-  const total = Math.max(totalFromDrive, indexed + lastStatus.filesPending);
-  if (total > indexed) return t("filesIndexedProgress", { done: indexed, total });
   return indexed === 1 ? t("filesIndexedOne") : t("filesIndexed", { count: indexed });
 }
 
+function activityLabel(): string {
+  if (!lastStatus) return "";
+  const { drives, paused, filesFailed } = lastStatus;
+  const active = drives.find((d) => d.state === "indexing" || d.state === "crawling" || d.state === "paused");
+  if (paused || active?.state === "paused") return t("indexingPaused");
+  if (active?.state === "crawling") return t("checkingFolder", { folder: active.label });
+  if (active?.state === "indexing") {
+    return t("processingFolder", { folder: active.label, done: active.done, total: active.total });
+  }
+  if (drives.some((d) => d.state === "waiting")) return t("preparingIndex");
+  if (filesFailed > 0) return t("filesFailed", { count: filesFailed });
+  return t("ready");
+}
+
 function template(): MenuItemConstructorOptions[] {
-  const folder = folderLabel();
   return [
-    { id: "indexed", label: progressLabel(), enabled: false },
-    { label: folder ? t("inFolder", { folder }) : t("ready"), enabled: false },
+    { id: "indexed", label: indexedLabel(), enabled: false },
+    { id: "activity", label: activityLabel(), enabled: false, visible: Boolean(lastStatus) },
     { type: "separator" },
     {
       label: t("search"),
@@ -103,12 +81,9 @@ function template(): MenuItemConstructorOptions[] {
     { type: "separator" },
     {
       id: "pause",
-      label: lastStatus.paused ? t("resumeIndexing") : t("pauseIndexing"),
+      label: lastStatus?.paused ? t("resumeIndexing") : t("pauseIndexing"),
       click: () => {
-        void invokeIndex(lastStatus.paused ? "resume" : "pause").then(() => {
-          lastStatus.paused = !lastStatus.paused;
-          applyLiveLabels();
-        });
+        void invokeIndex(lastStatus?.paused ? "resume" : "pause").then(() => pullStatus(), schedulePull);
       },
     },
     { type: "separator" },
@@ -131,10 +106,15 @@ function template(): MenuItemConstructorOptions[] {
 function applyLiveLabels(): void {
   if (!tray) return;
   const indexed = menu?.getMenuItemById("indexed");
-  if (indexed) indexed.label = progressLabel();
-  const pause = menu?.getMenuItemById("pause") as MenuItem | null;
-  if (pause) pause.label = lastStatus.paused ? t("resumeIndexing") : t("pauseIndexing");
-  const tooltip = progressLabel();
+  if (indexed) indexed.label = indexedLabel();
+  const activity = menu?.getMenuItemById("activity");
+  if (activity) {
+    activity.label = activityLabel();
+    activity.visible = Boolean(lastStatus);
+  }
+  const pause = menu?.getMenuItemById("pause");
+  if (pause) pause.label = lastStatus?.paused ? t("resumeIndexing") : t("pauseIndexing");
+  const tooltip = [indexedLabel(), activityLabel()].filter(Boolean).join(" · ");
   if (tooltip !== lastTooltip) {
     lastTooltip = tooltip;
     tray.setToolTip(tooltip);
@@ -153,31 +133,11 @@ export function refreshStatusTray(): void {
 }
 
 async function pullStatus(rebuildMenu = false): Promise<void> {
+  const id = ++requestId;
   try {
-    const raw = (await invokeIndex("status")) as {
-      filesIndexed?: number;
-      filesPending?: number;
-      paused?: boolean;
-      drives?: Array<{
-        label?: string;
-        path?: string;
-        state?: string;
-        done?: number;
-        total?: number;
-      }>;
-    };
-    lastStatus = {
-      filesIndexed: Number(raw.filesIndexed ?? 0),
-      filesPending: Number(raw.filesPending ?? 0),
-      paused: raw.paused === true,
-      drives: (raw.drives ?? []).map((d) => ({
-        label: String(d.label ?? ""),
-        path: String(d.path ?? ""),
-        state: String(d.state ?? ""),
-        done: Number(d.done ?? 0),
-        total: Number(d.total ?? 0),
-      })),
-    };
+    const status = (await invokeIndex("status")) as EngineStatus;
+    if (id !== requestId && !rebuildMenu) return;
+    if (id === requestId) lastStatus = status;
     if (rebuildMenu || !menu) buildMenu();
     else applyLiveLabels();
   } catch {
@@ -219,46 +179,7 @@ export function createStatusTray(next: TrayActions): void {
       void pullStatus(true).then(() => tray?.popUpContextMenu());
     });
   }
-  onIndexHostEvent((event) => {
-    const rec = event as {
-      phase?: string;
-      mountId?: number;
-      label?: string;
-      path?: string;
-      done?: number;
-      total?: number;
-      state?: string;
-      paused?: boolean;
-    };
-    if (rec.phase === "index" && typeof rec.mountId === "number") {
-      const prev =
-        lastStatus.drives.find((d) => d.path === rec.path) ?? lastStatus.drives[0];
-      const nextDrive: TrayDrive = {
-        label: rec.label ?? prev?.label ?? "",
-        path: rec.path ?? prev?.path ?? "",
-        state: rec.state ?? "indexing",
-        done: Number(rec.done ?? 0),
-        total: Number(rec.total ?? 0),
-      };
-      const rest = lastStatus.drives.filter(
-        (d) => d.path !== nextDrive.path && d.label !== nextDrive.label
-      );
-      lastStatus = {
-        ...lastStatus,
-        filesIndexed: nextDrive.done,
-        filesPending: Math.max(0, nextDrive.total - nextDrive.done),
-        drives: [nextDrive, ...rest],
-      };
-      applyLiveLabels();
-      schedulePull();
-      return;
-    }
-    if (rec.phase === "status" && typeof rec.paused === "boolean") {
-      lastStatus.paused = rec.paused;
-      applyLiveLabels();
-    }
-    schedulePull();
-  });
+  onIndexHostEvent(schedulePull);
   void pullStatus(true);
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {

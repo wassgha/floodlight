@@ -12,7 +12,7 @@ function OnboardBody() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
-      <OnboardingWizard
+      <OnboardingWizard standalone
         onDone={() => {
           window.floodlightDesktop?.finishOnboard();
         }}

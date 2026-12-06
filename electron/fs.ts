@@ -1,13 +1,14 @@
-import { app, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from "electron";
 import {
   readdirSync,
   statSync,
   existsSync,
   realpathSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 export type SpecialFolder =
   | "home"
@@ -125,6 +126,25 @@ function parentPath(filePath: string): string | null {
 }
 
 export function registerFsIpc(): void {
+  ipcMain.handle("fs:volume-name", async (): Promise<string | null> => {
+    if (process.platform !== "darwin") return null;
+    try {
+      for (const volume of readdirSync("/Volumes", { withFileTypes: true })) {
+        if (volume.isSymbolicLink() && realpathSync(join("/Volumes", volume.name)) === "/") return volume.name;
+      }
+    } catch {
+      // Fall back to Disk Utility when the root has no readable volume alias.
+    }
+    return new Promise((resolveName) => {
+      execFile("/usr/sbin/diskutil", ["info", "/"], {
+        timeout: 3000,
+        env: { ...process.env, LC_ALL: "C" },
+      }, (error, stdout) => {
+        resolveName(error ? null : stdout.match(/^\s*Volume Name:\s*(.+)$/m)?.[1].trim() || null);
+      });
+    });
+  });
+
   ipcMain.handle("fs:special", (_event, name: unknown): FsResult<{ path: string }> => {
     if (typeof name !== "string" || !(name in SPECIAL_TO_APP)) {
       return fail("failed", "Unknown special folder.");
@@ -165,11 +185,13 @@ export function registerFsIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle("fs:pick-folder", async (event): Promise<FsResult<{ path: string; name: string }>> => {
-    const win = event.sender ? require("electron").BrowserWindow.fromWebContents(event.sender) : null;
-    const result = await dialog.showOpenDialog(win ?? undefined, {
+  ipcMain.handle("fs:pick-folder", async (event, defaultPath: unknown): Promise<FsResult<{ path: string; name: string }>> => {
+    const win = event.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const options: OpenDialogOptions = {
       properties: ["openDirectory"],
-    });
+      defaultPath: typeof defaultPath === "string" ? defaultPath : undefined,
+    };
+    const result = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
     if (result.canceled || result.filePaths.length === 0) return fail("cancelled");
     const path = result.filePaths[0];
     let real = path;
@@ -183,17 +205,43 @@ export function registerFsIpc(): void {
 
   ipcMain.handle(
     "fs:open-at",
-    async (_event, filePath: unknown, seconds: unknown): Promise<FsResult> => {
+    async (_event, filePath: unknown, location: unknown): Promise<FsResult> => {
       if (typeof filePath !== "string") return fail("failed", "Missing path.");
       const resolved = resolveUserPath(filePath);
       if (!resolved) return fail("denied");
-      const loc = typeof seconds === "number" && Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-      if (loc > 0 && tryOpenAtTime(resolved, loc)) return { ok: true };
+      const loc = typeof location === "number" && Number.isFinite(location) ? Math.max(0, location) : 0;
+      if (extname(resolved).toLowerCase() === ".pdf") {
+        if (loc >= 1 && await openPdfPage(resolved, Math.floor(loc))) return { ok: true };
+      } else if (loc > 0 && tryOpenAtTime(resolved, loc)) {
+        return { ok: true };
+      }
       const error = await shell.openPath(resolved);
       if (error) return fail("failed", error);
       return { ok: true };
     }
   );
+}
+
+async function openPdfPage(filePath: string, page: number): Promise<boolean> {
+  const url = pathToFileURL(filePath);
+  url.hash = `page=${page}`;
+  const win = new BrowserWindow({
+    title: basename(filePath),
+    width: 960,
+    height: 760,
+    show: false,
+    webPreferences: { plugins: true, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  try {
+    await win.loadURL(url.href);
+    if (!win.isDestroyed()) win.show();
+    return true;
+  } catch {
+    if (!win.isDestroyed()) win.destroy();
+    return false;
+  }
 }
 
 function tryOpenAtTime(filePath: string, seconds: number): boolean {

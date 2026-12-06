@@ -9,6 +9,7 @@ import {
   VIDEO_FPS,
   VIDEO_MAX_FRAMES,
 } from "./constants";
+import type { VideoClip } from "./video";
 import type { Embedder } from "./embedder";
 import type { FileBytes, FsAdapter } from "./fs-access";
 import type { SegmentInput } from "./types";
@@ -35,27 +36,17 @@ export function indexOrder(kind: FileKind): number {
   return i < 0 ? 99 : i;
 }
 
-async function nameSegment(
-  fileName: string,
-  path: string,
-  embedder: Embedder
-): Promise<SegmentInput> {
+function nameSegment(fileName: string, path: string): SegmentInput {
   const stem = fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
-  const body = `${stem} ${fileName} ${path}`;
-  let embedding: Float32Array | null = null;
-  try {
-    embedding = await embedder.embedText(body);
-  } catch {
-    embedding = null;
-  }
+
   return {
     kind: "name",
     modality: "none",
     loc: null,
     locEnd: null,
     excerpt: fileName,
-    body,
-    embedding,
+    body: `${stem} ${fileName} ${path}`,
+    embedding: null,
   };
 }
 
@@ -65,7 +56,7 @@ export async function extractFile(
   embedder: Embedder,
   options: { continueFrom?: number } = {}
 ): Promise<ExtractResult> {
-  const segments: SegmentInput[] = [await nameSegment(file.name, file.path, embedder)];
+  const segments: SegmentInput[] = [nameSegment(file.name, file.path)];
   try {
     if (file.kind === "image" || file.kind === "screenshot") {
       const data = await adapter.read(file.path);
@@ -93,7 +84,7 @@ export async function extractFile(
       return extractAudio(adapter, file, embedder, segments);
     }
     if (file.kind === "video") {
-      return extractVideo(adapter, file, embedder, segments);
+      return await extractVideo(adapter, file, embedder, segments);
     }
     return { segments, state: "skipped", detail: "kind", info: {} };
   } catch (err) {
@@ -292,10 +283,18 @@ async function extractVideo(
   embedder: Embedder,
   segments: SegmentInput[]
 ): Promise<ExtractResult> {
-  const clips = await extractVideoClips(file.path);
+  const ffmpeg = await findFfmpeg();
+  if (!ffmpeg && !adapter.videoClips) {
+    return { segments, state: "failed", detail: "no-decoder", info: {} };
+  }
+  // Chromium handles common playback formats. FFmpeg covers additional codecs
+  // when available and remains the decoder for the standalone CLI.
+  let clips = await adapter.videoClips?.(file.path).catch(() => []) ?? [];
+  if (clips.length === 0 && ffmpeg) clips = await extractVideoClips(ffmpeg, file.path);
   let clipCount = 0;
   for (const clip of clips) {
     const embedding = await embedder.embedVideoFrames(clip.frames);
+    if (!embedding) continue;
     segments.push({
       kind: "clip",
       modality: "video",
@@ -307,8 +306,7 @@ async function extractVideo(
     });
     clipCount += 1;
   }
-  const audioPath = file.path;
-  const decoded = await decodeViaFfmpeg(audioPath);
+  const decoded = await decodeViaFfmpeg(file.path);
   let audioWindows = 0;
   if (decoded) {
     for (const win of sliceAudio(decoded.samples, decoded.sampleRate)) {
@@ -326,10 +324,10 @@ async function extractVideo(
     }
   }
   const detail =
-    clipCount === 0 && audioWindows === 0 ? "no-decoder" : null;
+    clipCount === 0 ? (clips.length ? "no-video-embedding" : "no-decoded-frames") : null;
   return {
     segments,
-    state: "done",
+    state: detail ? "failed" : "done",
     detail,
     info: { clips: clipCount, audioWindows },
   };
@@ -452,15 +450,7 @@ function resampleLinear(
   return out;
 }
 
-interface VideoClip {
-  start: number;
-  end: number;
-  frames: Uint8Array[];
-}
-
-async function extractVideoClips(filePath: string): Promise<VideoClip[]> {
-  const ffmpeg = await findFfmpeg();
-  if (!ffmpeg) return [];
+async function extractVideoClips(ffmpeg: string, filePath: string): Promise<VideoClip[]> {
   const fs = await import("node:fs/promises");
   const os = await import("node:os");
   const path = await import("node:path");
@@ -481,24 +471,13 @@ async function extractVideoClips(filePath: string): Promise<VideoClip[]> {
     const names = (await fs.readdir(dir))
       .filter((n) => n.endsWith(".png"))
       .sort();
-    const frames: Array<{ t: number; bytes: Uint8Array; hash: number }> = [];
-    for (let i = 0; i < names.length; i++) {
-      const bytes = new Uint8Array(await fs.readFile(path.join(dir, names[i])));
-      frames.push({ t: i / VIDEO_FPS, bytes, hash: avgHash64(bytes) });
-    }
     const clips: VideoClip[] = [];
-    let lastKept = -1;
-    for (let i = 0; i < frames.length; i += VIDEO_CLIP_FRAMES) {
-      const window = frames.slice(i, i + VIDEO_CLIP_FRAMES);
-      if (window.length < 4) break;
-      const hash = window[0].hash;
-      if (lastKept >= 0 && hamming64(hash, lastKept) <= 6) continue;
-      lastKept = hash;
-      clips.push({
-        start: window[0].t,
-        end: window[window.length - 1].t,
-        frames: window.map((f) => f.bytes),
-      });
+    for (let i = 0; i < names.length; i += VIDEO_CLIP_FRAMES) {
+      const window = names.slice(i, i + VIDEO_CLIP_FRAMES);
+      const frames = await Promise.all(
+        window.map(async (name) => new Uint8Array(await fs.readFile(path.join(dir, name))))
+      );
+      clips.push({ start: i / VIDEO_FPS, end: (i + frames.length - 1) / VIDEO_FPS, frames });
     }
     return clips;
   } finally {
@@ -544,16 +523,30 @@ let ffmpegPath: string | null | undefined;
 
 async function findFfmpeg(): Promise<string | null> {
   if (ffmpegPath !== undefined) return ffmpegPath;
+  if (typeof process === "undefined" || !process.versions?.node) return null;
   try {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");
     const exec = promisify(execFile);
-    await exec("ffmpeg", ["-version"], { timeout: 4000 });
-    ffmpegPath = "ffmpeg";
+    const override = process.env.FLOODLIGHT_FFMPEG;
+    const candidates = override ? [override] : ["ffmpeg"];
+    if (!override && process.platform === "darwin") {
+      candidates.push("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg");
+    }
+    for (const candidate of candidates) {
+      try {
+        await exec(candidate, ["-version"], { timeout: 4000 });
+        ffmpegPath = candidate;
+        return candidate;
+      } catch {
+        // Try the next installation path.
+      }
+    }
   } catch {
-    ffmpegPath = null;
+    // Child processes are unavailable in the browser.
   }
-  return ffmpegPath;
+  ffmpegPath = null;
+  return null;
 }
 
 async function runCommand(cmd: string, args: string[]): Promise<boolean> {
@@ -566,34 +559,6 @@ async function runCommand(cmd: string, args: string[]): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** Cheap 8×8 average-hash over PNG/JPEG bytes (not decoded pixels). */
-export function avgHash64(bytes: Uint8Array): number {
-  const step = Math.max(1, Math.floor(bytes.length / 64));
-  const samples = new Array<number>(64);
-  let sum = 0;
-  for (let i = 0; i < 64; i++) {
-    const v = bytes[Math.min(bytes.length - 1, i * step)];
-    samples[i] = v;
-    sum += v;
-  }
-  const avg = sum / 64;
-  let hash = 0;
-  for (let i = 0; i < 64; i++) {
-    if (samples[i] >= avg) hash |= 1 << (i % 32);
-  }
-  return hash >>> 0;
-}
-
-export function hamming64(a: number, b: number): number {
-  let x = (a ^ b) >>> 0;
-  let n = 0;
-  while (x) {
-    n += x & 1;
-    x >>>= 1;
-  }
-  return n;
 }
 
 /** Unused adapter read keeps the signature available for image batching. */
