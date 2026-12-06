@@ -44,6 +44,7 @@ export const ko: Record<DesktopMessageKey, string> = {
   updateDev: "업데이트는 패키지된 앱에서 확인합니다.",
   filesIndexed: "{count}개 파일 인덱싱됨",
   filesIndexedOne: "파일 1개 인덱싱됨",
+  filesIndexedProgress: "{done}/{total}개 파일 인덱싱됨",
   inFolder: "{folder}",
   ready: "준비됨",
   openApp: "Floodlight 열기",

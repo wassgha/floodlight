@@ -44,6 +44,7 @@ export const it: Record<DesktopMessageKey, string> = {
   updateDev: "Gli aggiornamenti vengono controllati nell'app pacchettizzata.",
   filesIndexed: "{count} file indicizzati",
   filesIndexedOne: "1 file indicizzato",
+  filesIndexedProgress: "{done}/{total} file indicizzati",
   inFolder: "In {folder}",
   ready: "Pronto",
   openApp: "Apri Floodlight",

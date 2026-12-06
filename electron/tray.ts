@@ -3,6 +3,7 @@ import {
   Tray,
   app,
   nativeImage,
+  type MenuItem,
   type MenuItemConstructorOptions,
   type NativeImage,
 } from "electron";
@@ -34,6 +35,7 @@ interface TrayStatus {
 }
 
 let tray: Tray | null = null;
+let menu: Menu | null = null;
 let actions: TrayActions | null = null;
 let lastStatus: TrayStatus = {
   filesIndexed: 0,
@@ -43,7 +45,6 @@ let lastStatus: TrayStatus = {
 };
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pullTimer: ReturnType<typeof setTimeout> | null = null;
-let lastTitle = "";
 let lastTooltip = "";
 
 function trayIcon(): NativeImage {
@@ -75,40 +76,20 @@ function folderLabel(): string | null {
   return drive?.label || null;
 }
 
-function indexedLabel(): string {
-  const count = lastStatus.filesIndexed;
-  return count === 1 ? t("filesIndexedOne") : t("filesIndexed", { count });
-}
-
-function liveTitle(): string {
+function progressLabel(): string {
+  const indexed = lastStatus.filesIndexed;
   const drive = indexingDrive();
-  if (drive && drive.total > 0) {
-    const pct = Math.min(99, Math.round((drive.done / drive.total) * 100));
-    return ` ${pct}%`;
-  }
-  if (lastStatus.filesIndexed > 0) return ` ${lastStatus.filesIndexed}`;
-  return "";
-}
-
-function liveTooltip(): string {
-  const folder = folderLabel();
-  const drive = indexingDrive();
-  if (drive && drive.total > 0) {
-    const where = folder ? t("inFolder", { folder }) : t("ready");
-    return `${drive.done}/${drive.total} · ${where}`;
-  }
-  const where = folder ? t("inFolder", { folder }) : t("ready");
-  return `${indexedLabel()} · ${where}`;
+  const totalFromDrive = drive && drive.total > 0 ? drive.total : 0;
+  const total = Math.max(totalFromDrive, indexed + lastStatus.filesPending);
+  if (total > indexed) return t("filesIndexedProgress", { done: indexed, total });
+  return indexed === 1 ? t("filesIndexedOne") : t("filesIndexed", { count: indexed });
 }
 
 function template(): MenuItemConstructorOptions[] {
   const folder = folderLabel();
-  const drive = indexingDrive();
-  const progress =
-    drive && drive.total > 0 ? `${drive.done}/${drive.total}` : null;
   return [
-    { label: indexedLabel(), enabled: false },
-    { label: progress ?? (folder ? t("inFolder", { folder }) : t("ready")), enabled: false },
+    { id: "indexed", label: progressLabel(), enabled: false },
+    { label: folder ? t("inFolder", { folder }) : t("ready"), enabled: false },
     { type: "separator" },
     {
       label: t("search"),
@@ -121,11 +102,12 @@ function template(): MenuItemConstructorOptions[] {
     },
     { type: "separator" },
     {
+      id: "pause",
       label: lastStatus.paused ? t("resumeIndexing") : t("pauseIndexing"),
       click: () => {
         void invokeIndex(lastStatus.paused ? "resume" : "pause").then(() => {
           lastStatus.paused = !lastStatus.paused;
-          paintTray(true);
+          applyLiveLabels();
         });
       },
     },
@@ -146,23 +128,28 @@ function template(): MenuItemConstructorOptions[] {
   ];
 }
 
-function paintTray(rebuildMenu: boolean): void {
+function applyLiveLabels(): void {
   if (!tray) return;
-  const title = liveTitle();
-  const tooltip = liveTooltip();
-  if (title !== lastTitle) {
-    lastTitle = title;
-    tray.setTitle(title);
-  }
+  const indexed = menu?.getMenuItemById("indexed");
+  if (indexed) indexed.label = progressLabel();
+  const pause = menu?.getMenuItemById("pause") as MenuItem | null;
+  if (pause) pause.label = lastStatus.paused ? t("resumeIndexing") : t("pauseIndexing");
+  const tooltip = progressLabel();
   if (tooltip !== lastTooltip) {
     lastTooltip = tooltip;
     tray.setToolTip(tooltip);
   }
-  if (rebuildMenu) tray.setContextMenu(Menu.buildFromTemplate(template()));
+}
+
+function buildMenu(): void {
+  if (!tray) return;
+  menu = Menu.buildFromTemplate(template());
+  tray.setContextMenu(menu);
+  applyLiveLabels();
 }
 
 export function refreshStatusTray(): void {
-  paintTray(true);
+  buildMenu();
 }
 
 async function pullStatus(rebuildMenu = false): Promise<void> {
@@ -191,7 +178,8 @@ async function pullStatus(rebuildMenu = false): Promise<void> {
         total: Number(d.total ?? 0),
       })),
     };
-    paintTray(rebuildMenu);
+    if (rebuildMenu || !menu) buildMenu();
+    else applyLiveLabels();
   } catch {
     // Index host may still be starting.
   }
@@ -208,7 +196,7 @@ function schedulePull(): void {
 export function createStatusTray(next: TrayActions): void {
   actions = next;
   if (tray) {
-    paintTray(true);
+    buildMenu();
     return;
   }
   const icon = trayIcon();
@@ -220,11 +208,9 @@ export function createStatusTray(next: TrayActions): void {
   }
   if (process.platform === "darwin") {
     tray.setIgnoreDoubleClickEvents(true);
+    tray.setTitle("");
   }
-  paintTray(true);
-  tray.on("mouse-down", () => {
-    paintTray(true);
-  });
+  buildMenu();
   if (process.platform !== "darwin") {
     tray.on("click", () => {
       void pullStatus(true).then(() => tray?.popUpContextMenu());
@@ -245,8 +231,8 @@ export function createStatusTray(next: TrayActions): void {
       paused?: boolean;
     };
     if (rec.phase === "index" && typeof rec.mountId === "number") {
-      const prev = lastStatus.drives.find((d) => d.path === rec.path) ??
-        lastStatus.drives[0];
+      const prev =
+        lastStatus.drives.find((d) => d.path === rec.path) ?? lastStatus.drives[0];
       const nextDrive: TrayDrive = {
         label: rec.label ?? prev?.label ?? "",
         path: rec.path ?? prev?.path ?? "",
@@ -260,15 +246,16 @@ export function createStatusTray(next: TrayActions): void {
       lastStatus = {
         ...lastStatus,
         filesIndexed: nextDrive.done,
+        filesPending: Math.max(0, nextDrive.total - nextDrive.done),
         drives: [nextDrive, ...rest],
       };
-      paintTray(false);
+      applyLiveLabels();
       schedulePull();
       return;
     }
     if (rec.phase === "status" && typeof rec.paused === "boolean") {
       lastStatus.paused = rec.paused;
-      paintTray(false);
+      applyLiveLabels();
     }
     schedulePull();
   });

@@ -44,6 +44,7 @@ export const ja: Record<DesktopMessageKey, string> = {
   updateDev: "アップデートはパッケージ版のアプリで確認します。",
   filesIndexed: "{count}件のファイルをインデックス済み",
   filesIndexedOne: "1件のファイルをインデックス済み",
+  filesIndexedProgress: "{done}/{total}件のファイルをインデックス済み",
   inFolder: "{folder}内",
   ready: "準備完了",
   openApp: "Floodlightを開く",

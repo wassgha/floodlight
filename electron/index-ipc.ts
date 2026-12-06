@@ -1,10 +1,15 @@
-import { app, ipcMain, powerMonitor, utilityProcess, type UtilityProcess } from "electron";
-import { join, sep } from "node:path";
+import { app, ipcMain, powerMonitor } from "electron";
+import { fork, type ChildProcess } from "node:child_process";
+import { delimiter, join, sep } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
 import { indexDir } from "../lib/engine/paths";
 
-let child: UtilityProcess | null = null;
+let child: ChildProcess | null = null;
 let nextId = 1;
+let crashCount = 0;
+let cooldownUntil = 0;
+let restartTimer: ReturnType<typeof setTimeout> | null = null;
+let stopping = false;
 const pending = new Map<
   number,
   { resolve: (v: unknown) => void; reject: (e: Error) => void }
@@ -24,21 +29,15 @@ function hostScript(): string {
   return existsSync(unpacked) ? unpacked : packed;
 }
 
-function spawnHost(): UtilityProcess {
-  // `pid` is often unset until the process actually spawns. Requiring it here
-  // forked a second host from tray/status IPC — two model downloads and two
-  // PGlite writers on the same index dir.
-  if (child) return child;
-  if (!app.isReady()) {
-    throw new Error("Index host cannot start before Electron is ready");
-  }
-  const script = hostScript();
-  console.log("[floodlight] starting index host", script);
-  const proc = utilityProcess.fork(script, [], {
-    serviceName: "floodlight-index",
-    stdio: "pipe",
-  });
-  child = proc;
+function nodePath(): string {
+  const appPath = app.getAppPath();
+  const unpacked = appPath.replace(/app\.asar$/, "app.asar.unpacked");
+  return [join(appPath, "node_modules"), join(unpacked, "node_modules"), process.env.NODE_PATH]
+    .filter((p): p is string => Boolean(p))
+    .join(delimiter);
+}
+
+function attach(proc: ChildProcess): void {
   proc.stdout?.on("data", (chunk: string | Uint8Array) => {
     process.stdout.write(chunk);
   });
@@ -75,8 +74,12 @@ function spawnHost(): UtilityProcess {
     const waiter = pending.get(data.id);
     if (!waiter) return;
     pending.delete(data.id);
+    crashCount = 0;
     if (data.ok) waiter.resolve(data.result);
     else waiter.reject(new Error(data.error ?? "Index host failed"));
+  });
+  proc.on("error", (err) => {
+    console.error("[floodlight] index host error", err);
   });
   proc.on("exit", (code) => {
     console.warn("[floodlight] index host exited", code ?? "?");
@@ -85,21 +88,76 @@ function spawnHost(): UtilityProcess {
       waiter.reject(new Error(`Index host exited (${code ?? "?"})`));
       pending.delete(id);
     }
+    if (stopping || code === 0) return;
+    crashCount += 1;
+    const delay = Math.min(10_000, 750 * 2 ** Math.max(0, crashCount - 1));
+    cooldownUntil = Date.now() + delay;
+    if (crashCount >= 5) {
+      console.error("[floodlight] index host crashed repeatedly; not restarting");
+      return;
+    }
+    if (restartTimer) clearTimeout(restartTimer);
+    console.warn(`[floodlight] restarting index host in ${delay}ms`);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      try {
+        spawnHost();
+      } catch (err) {
+        console.error("[floodlight] index host restart failed", err);
+      }
+    }, delay);
   });
+}
+
+function spawnHost(): ChildProcess | null {
+  if (child && !child.killed) return child;
+  if (stopping) return null;
+  if (Date.now() < cooldownUntil) return null;
+  if (crashCount >= 5) return null;
+  if (!app.isReady()) {
+    throw new Error("Index host cannot start before Electron is ready");
+  }
+  const script = hostScript();
+  console.log("[floodlight] starting index host", script);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: "1",
+    NODE_PATH: nodePath(),
+  };
+  // After a couple of native aborts, stay up with name-only embeddings.
+  if (crashCount >= 2) env.FLOODLIGHT_EMBED = "mock";
+  const proc = fork(script, [], {
+    execPath: process.execPath,
+    execArgv: [],
+    env,
+    cwd: app.getAppPath(),
+    stdio: ["pipe", "pipe", "pipe", "ipc"],
+    serialization: "json",
+  });
+  child = proc;
+  attach(proc);
   return proc;
 }
 
 function invoke(type: string, payload?: unknown): Promise<unknown> {
   const proc = spawnHost();
+  if (!proc) return Promise.reject(new Error("Index host unavailable"));
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    proc.postMessage({
-      id,
-      type,
-      payload,
-      dataDir: dataDir(),
-    });
+    proc.send(
+      {
+        id,
+        type,
+        payload,
+        dataDir: dataDir(),
+      },
+      (err) => {
+        if (!err) return;
+        pending.delete(id);
+        reject(err);
+      }
+    );
   });
 }
 
@@ -133,20 +191,36 @@ export function registerIndexIpc(): void {
   });
 }
 
-/** Call from `app.whenReady()` — `utilityProcess.fork` is not valid before that. */
+/** Call from `app.whenReady()`. */
 export function startIndexHost(): void {
+  stopping = false;
   spawnHost();
 }
 
 export async function stopIndexHost(): Promise<void> {
-  if (!child || !child.pid) return;
+  stopping = true;
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+  const proc = child;
+  if (!proc) return;
   try {
-    await invoke("close");
+    await new Promise<void>((resolve) => {
+      const id = nextId++;
+      pending.set(id, {
+        resolve: () => resolve(),
+        reject: () => resolve(),
+      });
+      const ok = proc.send({ id, type: "close", payload: {}, dataDir: dataDir() });
+      if (!ok) resolve();
+      setTimeout(resolve, 1500);
+    });
   } catch {
     // Process may already be gone.
   }
   try {
-    child.kill();
+    proc.kill();
   } catch {
     // Ignore.
   }

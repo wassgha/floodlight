@@ -44,6 +44,7 @@ export const zhCN: Record<DesktopMessageKey, string> = {
   updateDev: "会在打包后的应用中检查更新。",
   filesIndexed: "已索引 {count} 个文件",
   filesIndexedOne: "已索引 1 个文件",
+  filesIndexedProgress: "已索引 {done}/{total} 个文件",
   inFolder: "位于 {folder}",
   ready: "就绪",
   openApp: "打开 Floodlight",

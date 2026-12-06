@@ -44,6 +44,7 @@ export const zhTW: Record<DesktopMessageKey, string> = {
   updateDev: "會在封裝後的應用程式中檢查更新。",
   filesIndexed: "已索引 {count} 個檔案",
   filesIndexedOne: "已索引 1 個檔案",
+  filesIndexedProgress: "已索引 {done}/{total} 個檔案",
   inFolder: "位於 {folder}",
   ready: "就緒",
   openApp: "開啟 Floodlight",

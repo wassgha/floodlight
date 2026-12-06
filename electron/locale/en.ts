@@ -42,6 +42,7 @@ export const en = {
   updateDev: "Updates are checked in the packaged app.",
   filesIndexed: "{count} files indexed",
   filesIndexedOne: "1 file indexed",
+  filesIndexedProgress: "{done}/{total} files indexed",
   inFolder: "In {folder}",
   ready: "Ready",
   openApp: "Open Floodlight",

@@ -1,6 +1,7 @@
 /**
- * Electron utilityProcess entry. Owns PGlite + the embedder so the
- * renderer never touches the database or model weights.
+ * Index worker: PGlite + the embedder. Spawned with ELECTRON_RUN_AS_NODE so
+ * native addons (onnxruntime, PGlite wasm) are not loaded inside a Chromium
+ * utility process — that path was aborting with exit code 5 and restarting.
  */
 import { EngineHost, dispatchHost } from "../lib/engine/host";
 import { indexDir } from "../lib/engine/paths";
@@ -10,12 +11,43 @@ type ParentPort = {
   postMessage: (message: unknown) => void;
 };
 
-const parent = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
+function channel(): {
+  onMessage: (fn: (data: unknown) => void) => void;
+  post: (message: unknown) => void;
+} | null {
+  const port = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
+  if (port) {
+    return {
+      onMessage: (fn) => port.on("message", (event) => fn(event.data)),
+      post: (message) => port.postMessage(message),
+    };
+  }
+  if (typeof process.send === "function") {
+    return {
+      onMessage: (fn) => {
+        process.on("message", fn);
+      },
+      post: (message) => {
+        process.send?.(message);
+      },
+    };
+  }
+  return null;
+}
 
+const parent = channel();
 if (!parent) {
-  console.error("index-host must run as an Electron utilityProcess");
+  console.error("index-host must run as a child process");
   process.exit(1);
 }
+const ipc = parent;
+
+process.on("uncaughtException", (err) => {
+  console.error("[floodlight] index host crash", err);
+});
+process.on("unhandledRejection", (err) => {
+  console.error("[floodlight] index host rejection", err);
+});
 
 let host: EngineHost | null = null;
 
@@ -26,13 +58,13 @@ function ensureHost(dataDir?: string): EngineHost {
     dataDir: dataDir || indexDir(),
   });
   host.onEvent((event) => {
-    parent.postMessage({ type: "event", event });
+    ipc.post({ type: "event", event });
   });
   return host;
 }
 
-parent.on("message", (event) => {
-  const data = event.data as {
+ipc.onMessage((raw) => {
+  const data = raw as {
     id?: number;
     type?: string;
     payload?: unknown;
@@ -42,9 +74,9 @@ parent.on("message", (event) => {
     try {
       const engine = ensureHost(data.dataDir);
       const result = await dispatchHost(engine, String(data.type ?? "status"), data.payload);
-      parent.postMessage({ type: "reply", id: data.id, ok: true, result });
+      ipc.post({ type: "reply", id: data.id, ok: true, result });
     } catch (err) {
-      parent.postMessage({
+      ipc.post({
         type: "reply",
         id: data.id,
         ok: false,

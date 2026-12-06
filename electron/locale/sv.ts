@@ -44,6 +44,7 @@ export const sv: Record<DesktopMessageKey, string> = {
   updateDev: "Uppdateringar söks i den packade appen.",
   filesIndexed: "{count} filer indexerade",
   filesIndexedOne: "1 fil indexerad",
+  filesIndexedProgress: "{done}/{total} filer indexerade",
   inFolder: "I {folder}",
   ready: "Klar",
   openApp: "Öppna Floodlight",
