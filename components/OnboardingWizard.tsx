@@ -40,7 +40,7 @@ interface Candidate {
 export default function OnboardingWizard({ onDone, standalone = false }: { onDone: () => void; standalone?: boolean }) {
   const { t } = useI18n();
   const displayPath = useDisplayPath();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -115,13 +115,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         launchAtLogin: isElectron ? launchAtLogin : false,
         indexOnBattery,
       });
-      setStep(3);
+      onDone();
     } finally {
       setBusy(false);
     }
   }
 
-  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.doneTitle"] as const;
+  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle"] as const;
   const measured = model.status === "downloading" && !model.indeterminate;
   const modelProgress = model.status !== "ready" && (
     <div className="min-w-0 flex items-center gap-2 text-[12px] text-zinc-500">
@@ -236,35 +236,20 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             </button>
           </>
         ) : null}
-        {step === 3 ? (
-          <>
-            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.doneTitle")}</h1>
-            <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.doneBody")}</p>
-            <button
-              type="button"
-              onClick={onDone}
-              className="mt-6 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-            >
-              {t("common.close")}
-            </button>
-          </>
-        ) : null}
-        {(step === 1 || step === 2) ? (
-          <div className="mt-6 flex items-center gap-3">
-            {modelProgress}
-            <div className="ml-auto flex shrink-0 items-center gap-3">
-              {step === 2 && (
-                <button type="button" onClick={() => setStep(1)} className="text-[13px] text-zinc-500">
-                  {t("common.back")}
-                </button>
-              )}
-              <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : void finish()}
-                className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
-                {t(step === 1 ? "onboard.continue" : "onboard.start")} <ArrowRight size={15} aria-hidden="true" />
+        <div className="mt-6 flex items-center gap-3">
+          {modelProgress}
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {step === 2 && (
+              <button type="button" onClick={() => setStep(1)} className="text-[13px] text-zinc-500">
+                {t("common.back")}
               </button>
-            </div>
+            )}
+            <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : void finish()}
+              className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
+              {t(step === 1 ? "onboard.continue" : "onboard.start")} <ArrowRight size={15} aria-hidden="true" />
+            </button>
           </div>
-        ) : modelProgress && <div className="mt-4">{modelProgress}</div>}
+        </div>
       </div>
   );
 
@@ -275,7 +260,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100">
       <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-md">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-[3px]">
         <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
           {content}
         </div>
