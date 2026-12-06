@@ -366,6 +366,7 @@ export default function FileBrowser() {
                     selected={Boolean(coveringMount && coveringMount.driveId === drive.driveId)}
                     progress={drive}
                     model={index.model}
+                    drives={index.drives}
                     onClick={() => void openPath(drive.path, drive.label)}
                   />
                 ))}
@@ -577,11 +578,12 @@ export default function FileBrowser() {
   );
 }
 
-function SidebarFolder({ label, selected, progress, model, onClick }: {
+function SidebarFolder({ label, selected, progress, model, drives, onClick }: {
   label: string;
   selected: boolean;
   progress?: DriveProgress;
   model?: ModelProgress;
+  drives?: DriveProgress[];
   onClick: () => void;
 }) {
   return (
@@ -596,7 +598,7 @@ function SidebarFolder({ label, selected, progress, model, onClick }: {
       </button>
       {progress ? (
         <>
-          <DriveIndexRing progress={progress} model={model} />
+          <DriveIndexRing progress={progress} model={model} drives={drives} />
           <UnmountButton drive={progress} />
         </>
       ) : null}
@@ -680,6 +682,7 @@ function List({
                   <DriveIndexRing
                     progress={driveProgressForPath(entry.path, drives)}
                     model={model}
+                    drives={drives}
                   />
                 ) : null}
               </td>
@@ -732,6 +735,7 @@ function Grid({
                 <DriveIndexRing
                   progress={driveProgressForPath(entry.path, drives)}
                   model={model}
+                  drives={drives}
                   focusable={false}
                   size={14}
                 />

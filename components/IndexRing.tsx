@@ -2,6 +2,7 @@
 
 import HoverDetails from "./HoverDetails";
 import type { DriveProgress, ModelProgress } from "@/lib/engine/types";
+import { aheadFolderLabel, waitingIndexCopy } from "@/lib/index/waiting-copy";
 import { useI18n } from "./I18nProvider";
 
 export function isLiveIndex(drive: DriveProgress | null | undefined): drive is DriveProgress {
@@ -37,7 +38,7 @@ export function IndexRing({
 }) {
   const crawling =
     state === "crawling" ||
-    state === "waiting" ||
+    (state === "waiting" && total <= 0) ||
     (total <= 0 && state === "indexing");
   const pct = total > 0 ? Math.min(1, Math.max(0, done / total)) : crawling ? 0.28 : 0;
   const stroke = size >= 24 ? 2.5 : size >= 20 ? 2.25 : 2;
@@ -86,34 +87,48 @@ export function IndexRing({
 export function DriveIndexRing({
   progress,
   model,
+  drives,
   size = 16,
   focusable = true,
 }: {
   progress: DriveProgress | null;
   model?: ModelProgress;
+  drives?: DriveProgress[];
   size?: number;
   focusable?: boolean;
 }) {
   if (!isLiveIndex(progress)) return null;
-  return <IndexRingDetails progress={progress} model={model} size={size} focusable={focusable} />;
+  return (
+    <IndexRingDetails
+      progress={progress}
+      model={model}
+      drives={drives}
+      size={size}
+      focusable={focusable}
+    />
+  );
 }
 
-function IndexRingDetails({ progress, model, size, focusable }: {
+function IndexRingDetails({ progress, model, drives, size, focusable }: {
   progress: DriveProgress;
   model?: ModelProgress;
+  drives?: DriveProgress[];
   size: number;
   focusable: boolean;
 }) {
   const { t } = useI18n();
-  const modelDetail = model?.status === "downloading"
-    ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: model.percent })
-    : model?.status === "loading" ? t("index.modelLoad")
-    : model?.status === "error" ? t("index.modelError")
-    : null;
-  const detail = progress.state === "crawling" ? t("index.checkingFolder")
-    : progress.state === "paused" ? t("index.paused")
-    : progress.state === "waiting" ? modelDetail ?? t("index.waiting")
-    : null;
+  const modelDetail =
+    model?.status === "downloading" || model?.status === "loading" || model?.status === "error"
+      ? waitingIndexCopy(t, model)
+      : null;
+  const detail =
+    progress.state === "crawling"
+      ? t("index.checkingFolder")
+      : progress.state === "paused"
+        ? t("index.paused")
+        : progress.state === "waiting"
+          ? waitingIndexCopy(t, model, aheadFolderLabel(progress, drives))
+          : null;
   const hasCounts = progress.total > 0 && progress.state !== "crawling";
 
   return (

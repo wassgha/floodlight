@@ -3,6 +3,9 @@ import { rankMatches, scoreMatch } from "../lib/search/match";
 import { formatTime } from "../lib/search/format";
 import { formatBytes, kindFromExtension, kindLabelKey, classifyKind } from "../lib/files/kinds";
 import { hintKind, isInvoiceLike, pathMatchesPrefix } from "../lib/engine/search";
+import { aheadFolderLabel, waitingIndexCopy } from "../lib/index/waiting-copy";
+import { translate } from "../lib/i18n";
+import type { DriveProgress } from "../lib/engine/types";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -49,5 +52,34 @@ assert(empty.length === 0, "blank query");
 assert(shortenHomePath("/Users/alex/Desktop/photo.png", "/Users/alex") === "~/Desktop/photo.png", "home prefix abbreviated");
 assert(shortenHomePath("/Users/alexander/Desktop", "/Users/alex") === "/Users/alexander/Desktop", "sibling homes unchanged");
 assert(shortenHomePath("c:/Users/Alex/photo.png", "C:\\Users\\alex", true) === "~/photo.png", "Windows separators and case normalized");
+
+const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+  translate("en", key, params);
+const ready = { phase: "model" as const, percent: 100, file: null, status: "ready" as const };
+assert(
+  waitingIndexCopy(t, ready) === "Waiting for another folder",
+  "ready model uses queued copy"
+);
+assert(
+  waitingIndexCopy(t, ready, "Documents") === "Waiting for Documents",
+  "queued behind a named folder"
+);
+assert(
+  waitingIndexCopy(t, { phase: "model", percent: 0, file: null, status: "idle" }) ===
+    "Waiting for the model",
+  "idle model still waits for the model"
+);
+const desktop: DriveProgress = {
+  driveId: 1,
+  label: "Desktop",
+  path: "/Desktop",
+  done: 551,
+  total: 552,
+  etaSec: null,
+  fileName: null,
+  state: "waiting",
+};
+const docs: DriveProgress = { ...desktop, driveId: 2, label: "Documents", path: "/Documents", state: "indexing" };
+assert(aheadFolderLabel(desktop, [desktop, docs]) === "Documents", "ahead folder is the active drive");
 
 console.log("search tests passed");

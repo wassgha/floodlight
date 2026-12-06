@@ -133,6 +133,8 @@ export const en = {
   "index.modelLoad": "Loading model…",
   "index.modelError": "Couldn’t load the on-device model. Name search still works.",
   "index.waiting": "Waiting for the model",
+  "index.queued": "Waiting for another folder",
+  "index.queuedBehind": "Waiting for {folder}",
   "onboard.welcomeTitle": "Welcome to Floodlight",
   "onboard.welcomeBody":
     "Find photos, PDFs, and moments in audio and video by their content. Your files stay on this device.",
