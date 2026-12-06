@@ -472,7 +472,6 @@ function createAuxWindow(opts: {
   title: string;
   path: string;
   show?: boolean;
-  settings?: boolean;
 }): BrowserWindow {
   const win = new BrowserWindow({
     width: opts.width,
@@ -481,7 +480,9 @@ function createAuxWindow(opts: {
     minHeight: 420,
     show: opts.show ?? true,
     title: opts.title,
-    ...(opts.settings ? { ...macTitleBar, fullscreenable: false, maximizable: false } : {}),
+    ...macTitleBar,
+    fullscreenable: false,
+    maximizable: false,
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -511,7 +512,6 @@ function showSettingsWindow(): void {
     height: 640,
     title: t("settingsTitle"),
     path: "/settings",
-    settings: true,
     show: false,
   });
   settingsWindow = win;
@@ -543,8 +543,8 @@ function showOnboardWindow(): void {
     return;
   }
   const win = createAuxWindow({
-    width: 560,
-    height: 740,
+    width: 580,
+    height: 500,
     title: t("onboardTitle"),
     path: "/onboard",
   });
