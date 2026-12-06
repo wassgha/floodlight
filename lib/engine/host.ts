@@ -73,14 +73,6 @@ export class EngineHost {
     if (this.db) return;
     this.db = await openEngineDb(this.options);
     if (!this.adapter) this.adapter = await createNodeAdapter();
-    const stored = await getMeta(this.db, "fingerprint");
-    const current = fingerprint();
-    if (stored && stored !== current) {
-      await this.db.query(
-        "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial')"
-      );
-      await setMeta(this.db, "fingerprint", current);
-    }
     this.indexer = new Indexer(this.db, {
       adapter: this.adapter,
       embedder: this.embedder,
@@ -114,7 +106,20 @@ export class EngineHost {
     void this.embedder.load((event) => {
       this.model = event;
       this.emit(event);
-    });
+    }).then(() => this.syncFingerprint());
+  }
+
+  /** Re-index when the extractor or embedder kind (real vs name-only) changes. */
+  private async syncFingerprint(): Promise<void> {
+    if (!this.db) return;
+    const current = `${fingerprint()}|${this.embedder.mock ? "mock" : "gemma"}`;
+    const stored = await getMeta(this.db, "fingerprint");
+    if (stored && stored !== current) {
+      await this.db.query(
+        "UPDATE files SET state = 'pending' WHERE state IN ('done', 'partial', 'failed')"
+      );
+    }
+    await setMeta(this.db, "fingerprint", current);
   }
 
   private indexOnBatteryCached = true;
@@ -177,7 +182,7 @@ export class EngineHost {
       fingerprint: (await getMeta(db, "fingerprint")) ?? fingerprint(),
       model: {
         ...this.model,
-        visual: this.embedder.ready && !this.embedder.mock,
+        visual: this.embedder.ready && !this.embedder.mock && this.embedder.visual,
       },
       drives: progress,
       filesIndexed: Number(indexed.rows[0]?.n ?? 0),

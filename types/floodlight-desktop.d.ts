@@ -5,7 +5,9 @@ export type MenuCommand =
   | { type: "open-folder" }
   | { type: "open-path"; path: string }
   | { type: "clear-recents" }
-  | { type: "toggle-search" };
+  | { type: "toggle-search" }
+  | { type: "open-settings" }
+  | { type: "onboard-done" };
 
 export interface FloodlightDesktopFs {
   special: (name: SpecialFolder) => Promise<FsResult<{ path: string }>>;
@@ -30,6 +32,12 @@ export interface FloodlightDesktop {
   isFullScreen: () => Promise<boolean>;
   onFullScreenChange: (callback: (value: boolean) => void) => () => void;
   hideSearch: () => void;
+  showSearch: () => void;
+  openSettings: () => void;
+  openOnboard: () => void;
+  finishOnboard: () => void;
+  showMain: () => void;
+  closeWindow: () => void;
   revealInMain: (path: string) => void;
   onSearchVisibility: (callback: (visible: boolean) => void) => () => void;
   fs?: FloodlightDesktopFs;

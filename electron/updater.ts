@@ -74,3 +74,16 @@ function checkForUpdates(): void {
     })
     .catch(() => {});
 }
+
+/** Tray / menu "Check for Updates…". Packaged builds hit GitHub Releases. */
+export function checkForUpdatesNow(): void {
+  if (!app.isPackaged) {
+    void dialog.showMessageBox({
+      type: "info",
+      title: t("updateTitle"),
+      message: t("updateDev"),
+    });
+    return;
+  }
+  checkForUpdates();
+}

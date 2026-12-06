@@ -35,16 +35,27 @@ export function indexOrder(kind: FileKind): number {
   return i < 0 ? 99 : i;
 }
 
-function nameSegment(fileName: string, path: string): SegmentInput {
+async function nameSegment(
+  fileName: string,
+  path: string,
+  embedder: Embedder
+): Promise<SegmentInput> {
   const stem = fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  const body = `${stem} ${fileName} ${path}`;
+  let embedding: Float32Array | null = null;
+  try {
+    embedding = await embedder.embedText(body);
+  } catch {
+    embedding = null;
+  }
   return {
     kind: "name",
     modality: "none",
     loc: null,
     locEnd: null,
     excerpt: fileName,
-    body: `${stem} ${path}`,
-    embedding: null,
+    body,
+    embedding,
   };
 }
 
@@ -54,20 +65,22 @@ export async function extractFile(
   embedder: Embedder,
   options: { continueFrom?: number } = {}
 ): Promise<ExtractResult> {
-  const segments: SegmentInput[] = [nameSegment(file.name, file.path)];
+  const segments: SegmentInput[] = [await nameSegment(file.name, file.path, embedder)];
   try {
     if (file.kind === "image" || file.kind === "screenshot") {
       const data = await adapter.read(file.path);
       const vec = await embedder.embedImageBytes(data.bytes, file.name);
-      segments.push({
-        kind: "image",
-        modality: "image",
-        loc: null,
-        locEnd: null,
-        excerpt: file.name,
-        body: null,
-        embedding: vec,
-      });
+      if (vec) {
+        segments.push({
+          kind: "image",
+          modality: "image",
+          loc: null,
+          locEnd: null,
+          excerpt: file.name,
+          body: null,
+          embedding: vec,
+        });
+      }
       return { segments, state: "done", detail: null, info: { bytes: data.size } };
     }
     if (file.kind === "pdf") {

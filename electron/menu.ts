@@ -12,7 +12,9 @@ export type MenuCommand =
   | { type: "open-folder" }
   | { type: "open-path"; path: string }
   | { type: "clear-recents" }
-  | { type: "toggle-search" };
+  | { type: "toggle-search" }
+  | { type: "open-settings" }
+  | { type: "onboard-done" };
 
 let recents: RecentFolder[] = [];
 const MAX_RECENT_ITEMS = 10;
@@ -33,6 +35,15 @@ function fileMenu(): MenuItemConstructorOptions {
         accelerator: "Shift+CmdOrCtrl+Space",
         click: () => send({ type: "toggle-search" }),
       },
+      ...(!isMac
+        ? ([
+            {
+              label: t("settings"),
+              accelerator: "CmdOrCtrl+,",
+              click: () => send({ type: "open-settings" }),
+            },
+          ] satisfies MenuItemConstructorOptions[])
+        : []),
       { type: "separator" },
       {
         label: t("openFolder"),
@@ -80,6 +91,12 @@ function template(): MenuItemConstructorOptions[] {
             label: app.name,
             submenu: [
               { role: "about", label: t("about") },
+              { type: "separator" },
+              {
+                label: t("settings"),
+                accelerator: "CmdOrCtrl+,",
+                click: () => send({ type: "open-settings" }),
+              },
               { type: "separator" },
               { role: "services", label: t("services") },
               { type: "separator" },

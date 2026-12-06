@@ -7,12 +7,23 @@ export { VECTOR_DIMS } from "./constants";
 export interface Embedder {
   readonly ready: boolean;
   readonly mock: boolean;
+  /** True only when a vision encoder produced the image vectors. */
+  readonly visual: boolean;
   load(onProgress?: (event: ModelProgress) => void): Promise<void>;
   embedQuery(text: string): Promise<Float32Array>;
   embedText(text: string): Promise<Float32Array>;
   embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array | null>;
   embedAudio(samples: Float32Array, sampleRate: number): Promise<Float32Array | null>;
   embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null>;
+}
+
+/** EmbeddingGemma retrieval prefixes. Queries and documents must not share one. */
+export function queryPrompt(text: string): string {
+  return `task: search result | query: ${text}`;
+}
+
+export function documentPrompt(text: string, title = "none"): string {
+  return `title: ${title} | text: ${text}`;
 }
 
 function l2normalize(vec: Float32Array): Float32Array {
@@ -61,6 +72,7 @@ export function mockEmbedBytes(bytes: Uint8Array, hint = ""): Float32Array {
 export class MockEmbedder implements Embedder {
   ready = true;
   mock = true;
+  visual = false;
   async load(onProgress?: (event: ModelProgress) => void): Promise<void> {
     onProgress?.({
       phase: "model",
@@ -71,10 +83,10 @@ export class MockEmbedder implements Embedder {
     });
   }
   async embedQuery(text: string): Promise<Float32Array> {
-    return mockEmbed(`task: search result | query: ${text}`);
+    return mockEmbed(queryPrompt(text));
   }
   async embedText(text: string): Promise<Float32Array> {
-    return mockEmbed(text);
+    return mockEmbed(documentPrompt(text));
   }
   async embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array> {
     return mockEmbedBytes(bytes, hint ?? "image");
@@ -113,6 +125,7 @@ function shouldUseMockEmbedder(): boolean {
 export class GemmaEmbedder implements Embedder {
   ready = false;
   mock = false;
+  visual = false;
   private inner: Embedder = new MockEmbedder();
   private loading: Promise<void> | null = null;
   private textModel: unknown = null;
@@ -132,6 +145,7 @@ export class GemmaEmbedder implements Embedder {
     if (shouldUseMockEmbedder()) {
       this.inner = new MockEmbedder();
       this.mock = true;
+      this.visual = false;
       this.ready = true;
       await this.inner.load(onProgress);
       return;
@@ -219,7 +233,7 @@ export class GemmaEmbedder implements Embedder {
                 ? "error"
                 : "downloading",
           error: rec.error ? String(rec.error) : undefined,
-          visual: rec.status === "ready",
+          visual: false,
           indeterminate: rec.status !== "ready" && unknownTotal,
         });
       });
@@ -227,13 +241,14 @@ export class GemmaEmbedder implements Embedder {
       report = false;
       this.inner = this;
       this.mock = false;
+      this.visual = false;
       this.ready = true;
       onProgress?.({
         phase: "model",
         percent: 100,
         file: null,
         status: "ready",
-        visual: true,
+        visual: false,
       });
     } catch (err) {
       report = false;
@@ -243,6 +258,7 @@ export class GemmaEmbedder implements Embedder {
       );
       this.inner = new MockEmbedder();
       this.mock = true;
+      this.visual = false;
       this.ready = true;
       await this.inner.load(onProgress);
     }
@@ -264,13 +280,13 @@ export class GemmaEmbedder implements Embedder {
   async embedQuery(text: string): Promise<Float32Array> {
     await this.load();
     if (this.mock) return this.inner.embedQuery(text);
-    return this.runText(`task: search result | query: ${text}`);
+    return this.runText(queryPrompt(text));
   }
 
   async embedText(text: string): Promise<Float32Array> {
     await this.load();
     if (this.mock) return this.inner.embedText(text);
-    return this.runText(text);
+    return this.runText(documentPrompt(text));
   }
 
   async embedImageBytes(
@@ -285,25 +301,26 @@ export class GemmaEmbedder implements Embedder {
       copy.set(bytes);
       const blob = new Blob([copy.buffer]);
       const img = await RawImage.fromBlob(blob);
-      const vec = await this.runText(`image:${hint ?? ""}:${img.width}x${img.height}`);
-      // Prefer a real vision forward pass when the model exposes it.
-      const pipe = this.textModel as { processor?: unknown } | ((...a: unknown[]) => unknown);
+      const pipe = this.textModel as ((input: unknown, opts?: object) => Promise<unknown>) | null;
       if (typeof pipe === "function") {
         try {
-          const out = await (pipe as (i: unknown, o?: object) => Promise<unknown>)(img, {
+          const out = await pipe(img, {
             pooling: "mean",
             normalize: true,
           });
           const data = extractTensor(out);
-          if (data) return data;
+          if (data) {
+            this.visual = true;
+            return data;
+          }
         } catch {
-          // Vision encoder not loaded for this dtype; keep text-side fallback.
+          // Text-only ONNX build: do not store a dummy `image:WxH` vector.
         }
       }
-      return vec;
     } catch {
-      return mockEmbedBytes(bytes, hint ?? "image");
+      // Bytes were not a decodeable image.
     }
+    return null;
   }
 
   async embedAudio(
@@ -312,11 +329,7 @@ export class GemmaEmbedder implements Embedder {
   ): Promise<Float32Array | null> {
     await this.load();
     if (this.mock) return this.inner.embedAudio(samples, sampleRate);
-    const bytes = new Uint8Array(Math.min(samples.length, 4096));
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.abs(samples[i] * 127) & 0xff;
-    }
-    return mockEmbedBytes(bytes, `audio:${sampleRate}`);
+    return null;
   }
 
   async embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null> {

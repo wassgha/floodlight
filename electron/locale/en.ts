@@ -39,6 +39,18 @@ export const en = {
   updateTitle: "Update available",
   updateMessage: "Floodlight {version} is ready to install.",
   updateDetail: "Restart now to apply the update.",
+  updateDev: "Updates are checked in the packaged app.",
+  filesIndexed: "{count} files indexed",
+  filesIndexedOne: "1 file indexed",
+  inFolder: "In {folder}",
+  ready: "Ready",
+  openApp: "Open Floodlight",
+  pauseIndexing: "Pause Indexing",
+  resumeIndexing: "Resume Indexing",
+  settings: "Settings…",
+  checkUpdates: "Check for Updates…",
+  settingsTitle: "Settings",
+  onboardTitle: "Welcome",
 } as const;
 
 export type DesktopMessageKey = keyof typeof en;

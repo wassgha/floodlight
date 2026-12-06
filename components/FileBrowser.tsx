@@ -68,10 +68,23 @@ export default function FileBrowser() {
         void store.pickFolder();
       };
     }
+    const finishOnboard = () => {
+      setOnboardingNeeded(false);
+      void indexClient.listDrives().then((rows) => {
+        const drives = rows as DriveRow[];
+        const first = drives[0];
+        if (first) void store.openPath(first.path, first.label);
+        else void store.boot();
+      });
+    };
     const unsub = desktop?.onMenuCommand((command: MenuCommand) => {
       if (command.type === "open-path") void store.openPath(command.path);
       if (command.type === "clear-recents") store.clearRecents();
-      if (command.type === "toggle-search") store.setSearchOpen(true);
+      if (command.type === "toggle-search") {
+        if (desktop?.showSearch) desktop.showSearch();
+        else store.setSearchOpen(true);
+      }
+      if (command.type === "onboard-done") finishOnboard();
     });
     let cancelled = false;
     void (async () => {
@@ -92,6 +105,7 @@ export default function FileBrowser() {
       if (needed) {
         setOnboardingNeeded(true);
         await store.boot({ openFolder: false });
+        desktop?.openOnboard();
         return;
       }
       await store.boot();
@@ -115,6 +129,7 @@ export default function FileBrowser() {
   }, [onboardingNeeded, store, store.path]);
 
   useEffect(() => {
+    if (isElectron) return;
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) {
         if (event.key === "Escape") store.setSearchOpen(false);
@@ -122,10 +137,6 @@ export default function FileBrowser() {
       }
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        store.setSearchOpen(true);
-      }
-      if (mod && event.shiftKey && event.code === "Space") {
         event.preventDefault();
         store.setSearchOpen(true);
       }
@@ -226,7 +237,10 @@ export default function FileBrowser() {
           </button>
           <button
             type="button"
-            onClick={() => store.setSearchOpen(true)}
+            onClick={() => {
+              if (isElectron) window.floodlightDesktop?.showSearch();
+              else store.setSearchOpen(true);
+            }}
             aria-label={t("common.search")}
             title={t("common.search")}
             className="flex h-8 items-center gap-2 rounded-lg border border-zinc-200 px-2 text-[12px] text-zinc-500 transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800 sm:px-2.5"
@@ -244,7 +258,7 @@ export default function FileBrowser() {
       <div className="flex min-h-0 flex-1">
         <aside
           className={`w-[15.5rem] shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 dark:border-zinc-800 dark:bg-zinc-950/40 ${
-            onboardingNeeded ? "hidden" : "hidden md:flex"
+            onboardingNeeded && !isElectron ? "hidden" : "hidden md:flex"
           }`}
         >
           <div className="px-3 pt-4 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
@@ -417,7 +431,21 @@ export default function FileBrowser() {
             </div>
           ) : null}
 
-          {onboardingNeeded ? (
+          {onboardingNeeded && isElectron ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6">
+              <p className="text-[15px] font-medium">{t("onboard.welcomeTitle")}</p>
+              <p className="max-w-sm text-center text-[13px] leading-relaxed text-zinc-500">
+                {t("onboard.welcomeBody")}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.floodlightDesktop?.openOnboard()}
+                className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
+              >
+                {t("onboard.continue")}
+              </button>
+            </div>
+          ) : onboardingNeeded ? (
             <OnboardingWizard
               onDone={() => {
                 setOnboardingNeeded(false);
@@ -495,7 +523,7 @@ export default function FileBrowser() {
         </main>
       </div>
 
-      {store.searchOpen ? (
+      {!isElectron && store.searchOpen ? (
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/40 px-4 pt-[12vh] backdrop-blur-sm dark:bg-black/50">
           <button
             type="button"

@@ -10,6 +10,7 @@ const pending = new Map<
   { resolve: (v: unknown) => void; reject: (e: Error) => void }
 >();
 const eventSubscribers = new Set<Electron.WebContents>();
+const mainEventListeners = new Set<(event: unknown) => void>();
 
 function dataDir(): string {
   const dir = indexDir(app.getPath("userData"));
@@ -56,6 +57,13 @@ function spawnHost(): UtilityProcess {
           continue;
         }
         contents.send("index:event", data.event);
+      }
+      for (const listener of mainEventListeners) {
+        try {
+          listener(data.event);
+        } catch {
+          // Tray refresh must not break the host.
+        }
       }
       return;
     }
@@ -123,4 +131,13 @@ export function registerIndexIpc(): void {
 /** Call from `app.whenReady()` — `utilityProcess.fork` is not valid before that. */
 export function startIndexHost(): void {
   spawnHost();
+}
+
+export function invokeIndex(type: string, payload?: unknown): Promise<unknown> {
+  return invoke(type, payload);
+}
+
+export function onIndexHostEvent(fn: (event: unknown) => void): () => void {
+  mainEventListeners.add(fn);
+  return () => mainEventListeners.delete(fn);
 }
