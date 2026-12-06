@@ -34,6 +34,7 @@ import { createStatusTray, refreshStatusTray } from "./tray";
 import type { SearchFolder } from "../types/floodlight-desktop";
 
 const isDev = !app.isPackaged;
+const usesDevServer = isDev && process.env.FLOODLIGHT_DESKTOP_STATIC !== "1";
 const DEV_SERVER_URL = process.env.ELECTRON_START_URL ?? "http://localhost:3000";
 const isMac = process.platform === "darwin";
 
@@ -48,6 +49,13 @@ const SEARCH_MAX_HEIGHT = 416;
 /** Height of the in-page drag strip (`h-12`), used to centre the traffic lights. */
 const TITLE_BAR_HEIGHT = 48;
 const TRAFFIC_LIGHT_HEIGHT = 12;
+const macTitleBar = isMac ? {
+  titleBarStyle: "hidden" as const,
+  trafficLightPosition: {
+    x: 16,
+    y: Math.round((TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2),
+  },
+} : {};
 
 const SEARCH_SHORTCUT = "CommandOrControl+Shift+Space";
 
@@ -212,7 +220,7 @@ let onboardWindow: BrowserWindow | null = null;
 let onboardingComplete = false;
 
 function loadRenderer(win: BrowserWindow, path: string): void {
-  if (isDev) {
+  if (usesDevServer) {
     const url = new URL(path, DEV_SERVER_URL).toString();
     console.log("[floodlight] loading", url);
     void win.loadURL(url);
@@ -226,7 +234,7 @@ function loadRenderer(win: BrowserWindow, path: string): void {
 
 /** next dev sets COOP/COEP for the web app; those headers stall Electron's window. */
 function stripDevIsolationHeaders(): void {
-  if (!isDev) return;
+  if (!usesDevServer) return;
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...(details.responseHeaders ?? {}) };
     for (const key of Object.keys(headers)) {
@@ -252,7 +260,7 @@ function attachNavigationGuards(win: BrowserWindow): void {
   });
   win.webContents.on("will-navigate", (event, url) => {
     const isApp = url.startsWith("app://");
-    const isDevServer = isDev && url.startsWith(DEV_SERVER_URL);
+    const isDevServer = usesDevServer && url.startsWith(DEV_SERVER_URL);
     if (!isApp && !isDevServer) {
       event.preventDefault();
       if (url.startsWith("http:") || url.startsWith("https:")) {
@@ -316,15 +324,7 @@ function createMainWindow(): BrowserWindow {
     // Show immediately. Waiting on ready-to-show hid the window entirely when
     // the first paint never came (COOP/COEP on next dev, slow index host).
     show: true,
-    ...(isMac
-      ? {
-          titleBarStyle: "hidden" as const,
-          trafficLightPosition: {
-            x: 16,
-            y: Math.round((TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2),
-          },
-        }
-      : {}),
+    ...macTitleBar,
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -472,6 +472,7 @@ function createAuxWindow(opts: {
   title: string;
   path: string;
   show?: boolean;
+  settings?: boolean;
 }): BrowserWindow {
   const win = new BrowserWindow({
     width: opts.width,
@@ -480,6 +481,7 @@ function createAuxWindow(opts: {
     minHeight: 420,
     show: opts.show ?? true,
     title: opts.title,
+    ...(opts.settings ? { ...macTitleBar, fullscreenable: false, maximizable: false } : {}),
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -505,10 +507,11 @@ function showSettingsWindow(): void {
     return;
   }
   const win = createAuxWindow({
-    width: 420,
-    height: 680,
+    width: 500,
+    height: 640,
     title: t("settingsTitle"),
     path: "/settings",
+    settings: true,
     show: false,
   });
   settingsWindow = win;
@@ -667,12 +670,9 @@ if (!gotLock) {
     );
     setDesktopLocale(resolveDesktopLocale(app.getLocale()));
     registerMediaProtocol();
-    if (!isDev) {
-      await clearCachesIfUpdated();
-      registerAppProtocol();
-    } else {
-      stripDevIsolationHeaders();
-    }
+    if (!isDev) await clearCachesIfUpdated();
+    if (usesDevServer) stripDevIsolationHeaders();
+    else registerAppProtocol();
     buildAppMenu(dispatchMenuCommand);
     try {
       startIndexHost();

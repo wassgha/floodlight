@@ -160,17 +160,13 @@ export async function hybridSearch(
   const driveId = options.driveId ?? null;
   const kwWeight = invoice ? KW_INVOICE_WEIGHT : KW_WEIGHT;
 
-  let queryVec: Float32Array | null = null;
-  try {
-    if (embedder.ready && !embedder.mock) queryVec = await embedder.embedQuery(query);
-  } catch {
-    queryVec = null;
-  }
-
+  const semantic: Promise<RawRow[]> = embedder.ready && !embedder.mock
+    ? embedder.embedQuery(query).catch(() => null).then((queryVec) =>
+        queryVec ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, limit) : []
+      )
+    : Promise.resolve([]);
   const [vecRows, kwRows, nameHits] = await Promise.all([
-    queryVec
-      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, limit)
-      : Promise.resolve([] as RawRow[]),
+    semantic,
     keywordSearch(db, query, driveId, pathPrefix),
     nameFallback(db, query, limit, hinted, pathPrefix, driveId),
   ]);

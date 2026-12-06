@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface WindowChrome {
   /** The native title bar is hidden — the page must supply its own drag region. */
@@ -8,6 +8,10 @@ export interface WindowChrome {
   /** Leave room at the top-left for the macOS traffic lights (hidden in full screen). */
   trafficLights: boolean;
 }
+
+const subscribePlatform = () => () => {};
+const isMacRenderer = () => window.floodlightDesktop?.platform === "darwin";
+const isWebServer = () => false;
 
 /**
  * Describes how much window chrome the page is responsible for drawing. In a
@@ -32,10 +36,7 @@ export function useWindowChrome(): WindowChrome {
     };
   }, []);
 
-  // Safe to read during render: every consumer lives under a client-only
-  // (ssr: false) tree, so there is no server pass to mismatch against.
-  const draggable =
-    typeof window !== "undefined" && window.floodlightDesktop?.platform === "darwin";
+  const draggable = useSyncExternalStore(subscribePlatform, isMacRenderer, isWebServer);
 
   return { draggable, trafficLights: draggable && !fullScreen };
 }

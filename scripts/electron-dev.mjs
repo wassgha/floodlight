@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 const require = createRequire(import.meta.url);
 const electronPkg = dirname(require.resolve("electron/package.json"));
 
+const staticRenderer = process.argv.includes("--static");
 const url = process.env.ELECTRON_START_URL ?? "http://localhost:3000";
 const timeoutMs = 60_000;
 const start = Date.now();
@@ -59,14 +60,15 @@ async function waitForServer() {
 }
 
 const electronPath = resolveElectronBinary();
-await waitForServer();
-console.log(`[electron-dev] launching ${electronPath} → ${url}`);
+if (!staticRenderer) await waitForServer();
+console.log(`[electron-dev] launching ${electronPath} → ${staticRenderer ? "local static export" : url}`);
 const child = spawn(String(electronPath), ["."], {
   stdio: "inherit",
   cwd: process.cwd(),
   env: {
     ...process.env,
     ELECTRON_START_URL: url,
+    ...(staticRenderer ? { FLOODLIGHT_DESKTOP_STATIC: "1" } : {}),
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? "1",
   },
 });

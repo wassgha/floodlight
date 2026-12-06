@@ -30,6 +30,7 @@
     "build:electron": "node scripts/build-electron.mjs",
     "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit",
     "electron:dev": "npm run build:electron && concurrently -k -n next,electron -c cyan,magenta \"next dev\" \"node scripts/electron-dev.mjs\"",
+    "electron:static": "npm run export:desktop && npm run build:electron && node scripts/electron-dev.mjs --static",
     "export:web": "cross-env STATIC_EXPORT=1 next build",
     "export:desktop": "cross-env STATIC_EXPORT=1 NEXT_PUBLIC_ELECTRON=1 next build",
     "dist": "npm run export:desktop && npm run build:electron && electron-builder --config.npmRebuild=false",

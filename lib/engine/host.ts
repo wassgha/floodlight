@@ -210,36 +210,52 @@ export class EngineHost {
     await this.open();
     const db = this.db!;
     const drives = await listDrives(db);
-    const { rows: [totals] } = await db.query<{ indexed: string; pending: string; failed: string; total: string }>(
-      `SELECT count(*) FILTER (WHERE f.state IN ('done', 'partial'))::text AS indexed,
-              count(*) FILTER (WHERE f.state IN ('pending', 'partial'))::text AS pending,
-              count(*) FILTER (WHERE f.state = 'failed')::text AS failed,
-              count(*)::text AS total
-       FROM files f JOIN drives d ON d.id = f.drive_id WHERE d.enabled`
+    const { rows: counts } = await db.query<{
+      drive_id: number;
+      done: number;
+      indexed: number;
+      pending: number;
+      failed: number;
+      total: number;
+      retryable: number;
+    }>(
+      `SELECT drive_id,
+              count(*) FILTER (WHERE state = 'done')::int AS done,
+              count(*) FILTER (WHERE state IN ('done', 'partial'))::int AS indexed,
+              count(*) FILTER (WHERE state IN ('pending', 'partial'))::int AS pending,
+              count(*) FILTER (WHERE state = 'failed')::int AS failed,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE state IN ('pending', 'partial') OR
+                (state = 'failed' AND kind = 'video'))::int AS retryable
+       FROM files GROUP BY drive_id`
     );
-    const onboarded = (await getMeta(db, "onboarded")) === "1";
-    const indexOnBattery = (await getMeta(db, "index_on_battery")) !== "0";
+    const countsByDrive = new Map(counts.map((count) => [Number(count.drive_id), count]));
+    const totals = { indexed: 0, pending: 0, failed: 0, total: 0 };
+    const { rows: meta } = await db.query<{ key: string; value: string }>(
+      "SELECT key, value FROM meta WHERE key IN ('onboarded', 'index_on_battery', 'launch_at_login', 'fingerprint')"
+    );
+    const settings = new Map(meta.map(({ key, value }) => [key, value]));
+    const onboarded = settings.get("onboarded") === "1";
+    const indexOnBattery = settings.get("index_on_battery") !== "0";
     this.indexOnBatteryCached = indexOnBattery;
-    const launchAtLogin = (await getMeta(db, "launch_at_login")) === "1";
+    const launchAtLogin = settings.get("launch_at_login") === "1";
     const progress: DriveProgress[] = [];
     for (const d of drives) {
+      const count = countsByDrive.get(d.id);
+      if (d.enabled && count) {
+        totals.indexed += count.indexed;
+        totals.pending += count.pending;
+        totals.failed += count.failed;
+        totals.total += count.total;
+      }
       const live = this.driveProgress.get(d.id);
       if (live && d.enabled) {
         progress.push({ ...live, path: d.path, label: d.label, enabled: d.enabled });
         continue;
       }
-      const counts = await db.query<{ done: string; total: string; retryable: string }>(
-        `SELECT
-           count(*) FILTER (WHERE state IN ('done'))::text AS done,
-           count(*)::text AS total,
-           count(*) FILTER (WHERE state IN ('pending', 'partial') OR
-             (state = 'failed' AND kind = 'video'))::text AS retryable
-         FROM files WHERE drive_id = $1`,
-        [d.id]
-      );
-      const done = Number(counts.rows[0]?.done ?? 0);
-      const total = Number(counts.rows[0]?.total ?? 0);
-      const waiting = d.enabled && Number(counts.rows[0]?.retryable ?? 0) > 0 &&
+      const done = count?.done ?? 0;
+      const total = count?.total ?? 0;
+      const waiting = d.enabled && (count?.retryable ?? 0) > 0 &&
         ["idle", "loading", "downloading"].includes(this.model.status);
       progress.push({
         driveId: d.id,
@@ -266,16 +282,16 @@ export class EngineHost {
       onboarded,
       indexOnBattery,
       launchAtLogin,
-      fingerprint: (await getMeta(db, "fingerprint")) ?? fingerprint(),
+      fingerprint: settings.get("fingerprint") ?? fingerprint(),
       model: {
         ...this.model,
         visual: this.embedder.ready && !this.embedder.mock && this.embedder.visual,
       },
       drives: progress,
-      filesIndexed: Number(totals.indexed),
-      filesTotal: Number(totals.total),
-      filesPending: Number(totals.pending),
-      filesFailed: Number(totals.failed),
+      filesIndexed: totals.indexed,
+      filesTotal: totals.total,
+      filesPending: totals.pending,
+      filesFailed: totals.failed,
     };
   }
 
@@ -392,6 +408,7 @@ export class EngineHost {
       await setMeta(this.db!, "index_on_battery", prefs.indexOnBattery ? "1" : "0");
       this.indexOnBatteryCached = prefs.indexOnBattery;
     }
+    this.emitStatus();
   }
 
   async needsOnboarding(): Promise<boolean> {

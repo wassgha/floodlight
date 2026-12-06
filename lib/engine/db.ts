@@ -74,7 +74,9 @@ export async function migrate(db: EngineDb): Promise<void> {
   const sql = hasHalfvec ? SCHEMA_SQL : SCHEMA_SQL_VECTOR;
   await db.exec(sql);
 
-  await ensureHnsw(db, hasHalfvec);
+  // Exact, query-relative ranking reads the corpus to establish its baseline.
+  // The retired ANN index only added graph maintenance to every embedding write.
+  await db.exec("DROP INDEX IF EXISTS segments_hnsw;");
 
   const version = await getMeta(db, "schema_version");
   if (version !== SCHEMA_VERSION) {
@@ -104,17 +106,6 @@ async function probeHalfvec(db: EngineDb): Promise<boolean> {
     return (res.rows[0]?.ok ?? 0) === 1;
   } catch {
     return false;
-  }
-}
-
-async function ensureHnsw(db: EngineDb, halfvec: boolean): Promise<void> {
-  const ops = halfvec ? "halfvec_cosine_ops" : "vector_cosine_ops";
-  try {
-    await db.exec(
-      `CREATE INDEX IF NOT EXISTS segments_hnsw ON segments USING hnsw (embedding ${ops});`
-    );
-  } catch {
-    // HNSW is optional; exact cosine scan is fine while the index is small.
   }
 }
 

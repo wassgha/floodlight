@@ -184,5 +184,5 @@ export function createStatusTray(next: TrayActions): void {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     void pullStatus(false);
-  }, 2000);
+  }, 10_000);
 }

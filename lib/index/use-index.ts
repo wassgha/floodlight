@@ -26,11 +26,13 @@ export function useIndexStatus(): EngineStatus {
     let cancelled = false;
     let pullTimer: number | undefined;
     let requestId = 0;
+    const visible = () => document.visibilityState !== "hidden";
     async function refresh() {
+      if (!visible()) return;
       const id = ++requestId;
       try {
         const next = await indexClient.status();
-        if (cancelled || id !== requestId) return;
+        if (cancelled || id !== requestId || !visible()) return;
         setStatus((s) => {
           const inflight =
             s.model.status === "downloading" || s.model.status === "loading";
@@ -43,6 +45,7 @@ export function useIndexStatus(): EngineStatus {
     }
     void refresh();
     const unsub = subscribeIndex((event: EngineEvent) => {
+      if (!visible()) return;
       if (event.phase === "model") {
         setStatus((s) => ({ ...s, model: event }));
       }
@@ -79,8 +82,10 @@ export function useIndexStatus(): EngineStatus {
         }, 250);
       }
     });
-    const timer = window.setInterval(() => void refresh(), 4000);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(() => void refresh(), 10_000);
     return () => {
+      document.removeEventListener("visibilitychange", refresh);
       cancelled = true;
       unsub();
       window.clearInterval(timer);
