@@ -69,6 +69,9 @@ export const metadata: Metadata = {
 
 const appearanceBootScript = `(function(){
   const key = ${JSON.stringify(APPEARANCE_STORAGE_KEY)};
+  if (window.floodlightDesktop?.platform === "darwin") {
+    document.documentElement.setAttribute("data-mac-desktop", "");
+  }
   function sync() {
     try {
       document.documentElement.classList.toggle("dark", localStorage.getItem(key) === "dark");

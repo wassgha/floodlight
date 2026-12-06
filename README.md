@@ -60,6 +60,8 @@ install. FFmpeg supports additional codecs when installed and is used by the
 standalone CLI. Floodlight checks PATH and common macOS package-manager locations.
 Set `FLOODLIGHT_FFMPEG` to the executable path for a custom installation.
 
+Run `npm run electron:static` to profile the desktop app with its local production renderer and no Next.js development server.
+
 For desktop packaging, signing, and cutting releases, see
 [RELEASING.md](./RELEASING.md).
 

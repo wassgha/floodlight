@@ -50,17 +50,16 @@ export default function SettingsPanel({
   const { t, preference, setPreference } = useI18n();
   const index = useIndexStatus();
   const page = variant === "page";
+  const sectionClass = page
+    ? "rounded-xl bg-white px-4 py-3 dark:bg-zinc-900"
+    : "border-b border-zinc-100 px-3 py-2.5 dark:border-zinc-800";
 
   return (
-    <div className={page ? "flex flex-col" : ""}>
-      <section
-        className={`border-b border-zinc-100 dark:border-zinc-800 ${
-          page ? "px-5 py-4" : "px-3 py-2.5"
-        }`}
-      >
-        <p className="mb-2 text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
+    <div className={page ? "mx-auto flex max-w-lg flex-col gap-3 px-4 py-4" : ""}>
+      <section className={sectionClass}>
+        <h2 className="mb-2 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
           {t("settings.appearance")}
-        </p>
+        </h2>
         <div
           className="grid grid-cols-2 gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800"
           role="radiogroup"
@@ -70,24 +69,20 @@ export default function SettingsPanel({
             value="light"
             label={t("settings.light")}
             icon={Sun}
-            selected={appearance === "light"}
+            selected={appearance === null ? undefined : appearance === "light"}
             onSelect={setAppearance}
           />
           <AppearanceOption
             value="dark"
             label={t("settings.dark")}
             icon={Moon}
-            selected={appearance === "dark"}
+            selected={appearance === null ? undefined : appearance === "dark"}
             onSelect={setAppearance}
           />
         </div>
       </section>
 
-      <section
-        className={`border-b border-zinc-100 dark:border-zinc-800 ${
-          page ? "px-5 py-4" : "px-3 py-2.5"
-        }`}
-      >
+      <section className={sectionClass}>
         <label className="block text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
           {t("settings.interfaceLanguage")}
           <select
@@ -108,41 +103,10 @@ export default function SettingsPanel({
         </label>
       </section>
 
-      <section
-        className={`border-b border-zinc-100 dark:border-zinc-800 ${
-          page ? "px-3 py-2" : "px-1.5 py-1.5"
-        }`}
-      >
-        {MENU_LINKS.map(({ labelKey, href, Icon }) => (
-          <a
-            key={labelKey}
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onNavigate?.()}
-            className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-zinc-700 transition hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-800/80"
-          >
-            <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
-              <Icon size={14} />
-            </span>
-            <span className="flex-1">{t(labelKey)}</span>
-            <ExternalLink
-              size={12}
-              className="shrink-0 text-zinc-300 dark:text-zinc-600"
-            />
-          </a>
-        ))}
-      </section>
-
-      <section
-        className={`border-b border-zinc-100 dark:border-zinc-800 ${
-          page ? "px-5 py-4" : "px-3 py-2.5"
-        }`}
-      >
-        <p className="mb-2 text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
+      <section className={sectionClass}>
+        <h2 className="mb-2 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
           {t("settings.drives")}
-        </p>
+        </h2>
         {index.drives.length === 0 ? (
           <p className="text-[12px] text-zinc-500">{t("index.idle")}</p>
         ) : (
@@ -190,10 +154,10 @@ export default function SettingsPanel({
         </div>
       </section>
 
-      <section className={page ? "px-5 py-4" : "px-2 py-2.5"}>
-        <p className="mb-2 text-[11px] font-medium tracking-wide text-zinc-400 dark:text-zinc-500">
+      <section className={page ? sectionClass : "px-2 py-2.5"}>
+        <h2 className="mb-2 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
           {t("settings.privacy")}
-        </p>
+        </h2>
         <label className="flex cursor-pointer items-start gap-2.5">
           <input
             type="checkbox"
@@ -211,6 +175,34 @@ export default function SettingsPanel({
           </span>
         </label>
       </section>
+      <section
+        className={`border-b border-zinc-100 dark:border-zinc-800 ${
+          page ? "flex flex-wrap gap-1 border-b-0 px-1" : "px-1.5 py-1.5"
+        }`}
+      >
+        {MENU_LINKS.map(({ labelKey, href, Icon }) => (
+          <a
+            key={labelKey}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onNavigate?.()}
+            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-zinc-600 transition hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/80 ${
+              page ? "text-[11px]" : "px-3 py-2 text-[13px]"
+            }`}
+          >
+            <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
+              <Icon size={14} />
+            </span>
+            <span className="flex-1">{t(labelKey)}</span>
+            <ExternalLink
+              size={12}
+              className="shrink-0 text-zinc-300 dark:text-zinc-600"
+            />
+          </a>
+        ))}
+      </section>
     </div>
   );
 }
@@ -225,7 +217,7 @@ function AppearanceOption({
   value: Appearance;
   label: string;
   icon: typeof Sun;
-  selected: boolean;
+  selected: boolean | undefined;
   onSelect: (value: Appearance) => void;
 }) {
   return (
@@ -235,9 +227,9 @@ function AppearanceOption({
       aria-checked={selected}
       onClick={() => onSelect(value)}
       className={`flex cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[13px] font-medium transition ${
-        selected
-          ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
-          : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+        value === "light"
+          ? "bg-white text-zinc-900 shadow-sm dark:bg-transparent dark:text-zinc-400 dark:shadow-none dark:hover:text-zinc-200"
+          : "text-zinc-500 hover:text-zinc-800 dark:bg-zinc-700 dark:text-zinc-50 dark:shadow-sm"
       }`}
     >
       <Icon size={14} />

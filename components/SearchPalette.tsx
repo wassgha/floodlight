@@ -72,6 +72,7 @@ export default function SearchPalette({
   } | null>(null);
   const [folderOnly, setFolderOnly] = useState(startInFolder);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pendingSearch = useRef<Promise<SearchHit[]> | null>(null);
   const itemsRef = useRef(items);
   const pathPrefix = folderOnly ? folderPath : null;
   const trimmed = query.trim();
@@ -94,15 +95,13 @@ export default function SearchPalette({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
-        let next: SearchHit[] = [];
-        try {
-          next = await indexClient.search(trimmed, {
-            limit: 40,
-            pathPrefix,
-          });
-        } catch {
-          next = [];
-        }
+        // Let the running query finish, then skip any input that changed while waiting.
+        if (pendingSearch.current) await pendingSearch.current;
+        if (cancelled) return;
+        const request = indexClient.search(trimmed, { limit: 40, pathPrefix }).catch(() => []);
+        pendingSearch.current = request;
+        let next = await request;
+        if (pendingSearch.current === request) pendingSearch.current = null;
         if (cancelled) return;
         if (next.length === 0 && pathPrefix) {
           let listed = itemsRef.current;
@@ -131,7 +130,7 @@ export default function SearchPalette({
         setActive((i) => Math.min(i, Math.max(0, next.length - 1)));
         trackEvent("search_performed", { results: next.length });
       })();
-    }, 120);
+    }, 75);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

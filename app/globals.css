@@ -37,6 +37,10 @@ body {
 .app-drag {
   -webkit-app-region: drag;
 }
+html[data-mac-desktop] .settings-titlebar {
+  padding-inline-start: 5.875rem;
+  -webkit-app-region: drag;
+}
 .app-no-drag {
   -webkit-app-region: no-drag;
 }
