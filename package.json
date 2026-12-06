@@ -1,6 +1,6 @@
 {
   "name": "floodlight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Floodlight — local-first visual file search and organization.",
   "private": true,
   "author": {
