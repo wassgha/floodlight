@@ -38,6 +38,7 @@ export const de: Record<MessageKey, string> = {
   "search.hint": "Namenssuche funktioniert jetzt. Visuelle Treffer erscheinen, sobald das Modell fertig ist.",
   "search.hintReady": "Suche nach Namen und dem Inhalt deiner Fotos — auf diesem Gerät.",
   "search.hintName": "Suche nach Namen. Für visuelle Treffer braucht es das Modell auf dem Gerät.",
+  "search.hintText": "Suche nach Namen und Dokumenttext.",
   "search.inFolder": "in {folder}",
   "search.everywhere": "Alle Ordner",
   "search.clearFolder": "Überall suchen",

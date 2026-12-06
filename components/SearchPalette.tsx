@@ -16,14 +16,18 @@ import type { FileEntry } from "@/lib/files/types";
 import type { Translate } from "@/lib/i18n";
 import { modifierSymbol } from "@/lib/keyboard";
 
+const EMPTY_ITEMS: FileEntry[] = [];
+
 function searchHint(model: ModelProgress, t: Translate): string {
   if (model.visual) return t("search.hintReady");
-  if (model.status === "ready") return t("search.hintName");
-  return t("search.hint");
+  if (model.status === "downloading" || model.status === "loading") {
+    return t("search.hint");
+  }
+  return t("search.hintText");
 }
 
 export default function SearchPalette({
-  items = [],
+  items = EMPTY_ITEMS,
   overlay = false,
   autoFocus = false,
   folderPath = null,
@@ -50,8 +54,13 @@ export default function SearchPalette({
   const [ignoredFolder, setIgnoredFolder] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
+  const itemsRef = useRef(items);
   const pathPrefix = folderPath && ignoredFolder !== folderPath ? folderPath : null;
   const scopeLabel = pathPrefix ? folderLabel || folderPath : null;
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -76,8 +85,9 @@ export default function SearchPalette({
           next = [];
         }
         if (id !== requestId.current) return;
-        if (next.length === 0 && items.length > 0 && pathPrefix) {
-          next = rankMatches(items, trimmed, 40).map((h) => ({
+        const listed = itemsRef.current;
+        if (next.length === 0 && listed.length > 0 && pathPrefix) {
+          next = rankMatches(listed, trimmed, 40).map((h) => ({
             fileId: 0,
             path: h.item.path,
             name: h.item.name,
@@ -95,12 +105,12 @@ export default function SearchPalette({
         }
         setHits(next);
         setSearching(false);
-        setActive(0);
+        setActive((i) => Math.min(i, Math.max(0, next.length - 1)));
         trackEvent("search_performed", { results: next.length });
       })();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [query, items, pathPrefix]);
+  }, [query, pathPrefix]);
 
   const flat = hits;
   const current = hits[active];
@@ -170,7 +180,10 @@ export default function SearchPalette({
         {scopeLabel ? (
           <button
             type="button"
-            onClick={() => setIgnoredFolder(folderPath)}
+            onClick={() => {
+              setIgnoredFolder(folderPath);
+              setActive(0);
+            }}
             title={t("search.clearFolder")}
             className={`mr-1 flex max-w-[10rem] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
               overlay

@@ -634,16 +634,12 @@ function List({
               className="cursor-pointer border-t border-zinc-100 hover:bg-white dark:border-zinc-800/80 dark:hover:bg-zinc-900"
             >
               <td className="flex items-center gap-2.5 px-4 py-2">
-                {entry.isDirectory ? (
-                  <FileKindIcon kind="folder" size={16} className={kindTint("folder")} />
-                ) : (
-                  <FilePreview
-                    path={entry.path}
-                    kind={entry.kind}
-                    size={16}
-                    className="h-8 w-8 rounded object-cover"
-                  />
-                )}
+                <FilePreview
+                  path={entry.path}
+                  kind={entry.isDirectory ? "folder" : entry.kind}
+                  size={16}
+                  className="h-8 w-8 rounded object-cover"
+                />
                 <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                 {entry.isDirectory ? (
                   <DriveIndexRing
@@ -691,16 +687,12 @@ function Grid({
           onClick={() => onOpen(entry)}
           className="flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-white dark:hover:bg-zinc-900"
         >
-          {entry.isDirectory ? (
-            <FileKindIcon kind="folder" size={32} className={kindTint("folder")} />
-          ) : (
-            <FilePreview
-              path={entry.path}
-              kind={entry.kind}
-              size={32}
-              className="h-16 w-16 rounded-lg object-cover"
-            />
-          )}
+          <FilePreview
+            path={entry.path}
+            kind={entry.isDirectory ? "folder" : entry.kind}
+            size={32}
+            className="h-16 w-16 rounded-lg object-cover"
+          />
           <span className="flex w-full items-start justify-center gap-1">
             <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
             {entry.isDirectory ? (

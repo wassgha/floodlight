@@ -38,6 +38,7 @@ export const en = {
   "search.hint": "Name search works now. Visual matches appear as the model finishes.",
   "search.hintReady": "Searching names and what’s in your photos, on this device.",
   "search.hintName": "Searching by name. Visual matching needs the on-device model.",
+  "search.hintText": "Searching by name and document text.",
   "search.inFolder": "in {folder}",
   "search.everywhere": "All folders",
   "search.clearFolder": "Search everywhere",

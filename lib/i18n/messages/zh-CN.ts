@@ -38,6 +38,7 @@ export const zhCN: Record<MessageKey, string> = {
   "search.hint": "现在可以按名称搜索。模型就绪后会出现视觉匹配。",
   "search.hintReady": "在此设备上按名称以及照片中的内容搜索。",
   "search.hintName": "正在按名称搜索。视觉匹配需要设备上的模型。",
+  "search.hintText": "正在按名称和文档内容搜索。",
   "search.inFolder": "在 {folder} 中",
   "search.everywhere": "所有文件夹",
   "search.clearFolder": "搜索全部",

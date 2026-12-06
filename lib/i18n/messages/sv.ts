@@ -38,6 +38,7 @@ export const sv: Record<MessageKey, string> = {
   "search.hint": "Namnsökning fungerar nu. Visuella träffar visas när modellen är klar.",
   "search.hintReady": "Söker i namn och i dina foton, på den här enheten.",
   "search.hintName": "Söker på namn. Visuell matchning behöver modellen på enheten.",
+  "search.hintText": "Söker på namn och dokumenttext.",
   "search.inFolder": "i {folder}",
   "search.everywhere": "Alla mappar",
   "search.clearFolder": "Sök överallt",

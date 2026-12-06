@@ -38,6 +38,7 @@ export const pt: Record<MessageKey, string> = {
   "search.hint": "A busca por nome já funciona. As correspondências visuais aparecem quando o modelo terminar.",
   "search.hintReady": "Pesquise por nome e pelo que há nas suas fotos, neste dispositivo.",
   "search.hintName": "Pesquisa por nome. A correspondência visual precisa do modelo neste dispositivo.",
+  "search.hintText": "Pesquisa por nome e texto dos documentos.",
   "search.inFolder": "em {folder}",
   "search.everywhere": "Todas as pastas",
   "search.clearFolder": "Pesquisar em todos os lugares",

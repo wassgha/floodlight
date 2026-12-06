@@ -38,6 +38,7 @@ export const ja: Record<MessageKey, string> = {
   "search.hint": "名前検索はすぐに使えます。モデルの準備が終わると見た目の一致も表示されます。",
   "search.hintReady": "この端末上で、名前と写真の中身から検索します。",
   "search.hintName": "名前で検索しています。見た目の一致には端末上のモデルが必要です。",
+  "search.hintText": "名前と文書のテキストで検索しています。",
   "search.inFolder": "{folder} 内",
   "search.everywhere": "すべてのフォルダ",
   "search.clearFolder": "全体を検索",
