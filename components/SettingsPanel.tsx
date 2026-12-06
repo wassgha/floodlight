@@ -69,14 +69,14 @@ export default function SettingsPanel({
             value="light"
             label={t("settings.light")}
             icon={Sun}
-            selected={appearance === "light"}
+            selected={appearance === null ? undefined : appearance === "light"}
             onSelect={setAppearance}
           />
           <AppearanceOption
             value="dark"
             label={t("settings.dark")}
             icon={Moon}
-            selected={appearance === "dark"}
+            selected={appearance === null ? undefined : appearance === "dark"}
             onSelect={setAppearance}
           />
         </div>
@@ -217,7 +217,7 @@ function AppearanceOption({
   value: Appearance;
   label: string;
   icon: typeof Sun;
-  selected: boolean;
+  selected: boolean | undefined;
   onSelect: (value: Appearance) => void;
 }) {
   return (
@@ -227,9 +227,9 @@ function AppearanceOption({
       aria-checked={selected}
       onClick={() => onSelect(value)}
       className={`flex cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[13px] font-medium transition ${
-        selected
-          ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
-          : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+        value === "light"
+          ? "bg-white text-zinc-900 shadow-sm dark:bg-transparent dark:text-zinc-400 dark:shadow-none dark:hover:text-zinc-200"
+          : "text-zinc-500 hover:text-zinc-800 dark:bg-zinc-700 dark:text-zinc-50 dark:shadow-sm"
       }`}
     >
       <Icon size={14} />
