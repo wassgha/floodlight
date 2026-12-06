@@ -141,6 +141,7 @@ export class GemmaEmbedder implements Embedder {
       const { ModelManager } = await import("weightlift");
       const { transformersModel } = await import("weightlift/transformers");
       const { pipeline } = await import("@huggingface/transformers");
+      const nodeLike = typeof process !== "undefined" && !!process.versions?.node;
       const models = new ModelManager({
         models: {
           gemma: transformersModel({
@@ -148,9 +149,21 @@ export class GemmaEmbedder implements Embedder {
             task: "feature-extraction",
             modelId: MODEL_ID,
             dtype: { webgpu: MODEL_DTYPE, wasm: "q8" },
+            // utilityProcess has no working WebGPU; probing it stalls the load.
+            ...(nodeLike
+              ? {
+                  webgpuFallback: false,
+                  devicePolicy: {
+                    forceWasm: true,
+                    pickDevice: async () => "wasm" as const,
+                    preferWasm() {},
+                  },
+                }
+              : {}),
           }),
         },
       });
+      let lastLog = -1;
       models.subscribe((snap) => {
         const rec = snap.models.gemma;
         if (!rec) return;
@@ -158,8 +171,12 @@ export class GemmaEmbedder implements Embedder {
         const loaded = rec.loadedBytes ?? 0;
         const total = rec.totalBytes ?? 0;
         let file: string | null = null;
+        let unknownTotal = rec.indeterminate === true || rec.percent == null;
         for (const [name, f] of Object.entries(files)) {
-          if (f.status === "downloading") file = name;
+          if (f.status === "downloading") {
+            file = name;
+            if (f.total == null || f.total <= 0) unknownTotal = true;
+          }
         }
         const percent =
           rec.status === "ready"
@@ -169,6 +186,18 @@ export class GemmaEmbedder implements Embedder {
               : total > 0
                 ? Math.min(99, Math.round((loaded / total) * 100))
                 : 0;
+        const bucket = Math.floor(percent / 5);
+        if (rec.status === "error" || bucket !== lastLog) {
+          lastLog = bucket;
+          console.log("[floodlight] model", {
+            percent,
+            file,
+            status: rec.status,
+            loaded,
+            total,
+            indeterminate: unknownTotal,
+          });
+        }
         onProgress?.({
           phase: "model",
           percent,
@@ -181,6 +210,7 @@ export class GemmaEmbedder implements Embedder {
                 : "downloading",
           error: rec.error ? String(rec.error) : undefined,
           visual: rec.status === "ready",
+          indeterminate: rec.status !== "ready" && unknownTotal,
         });
       });
       this.textModel = await models.load("gemma");
@@ -318,16 +348,32 @@ async function configureTransformersEnv(): Promise<void> {
   try {
     const { env } = await import("@huggingface/transformers");
     env.allowRemoteModels = true;
-    try {
-      env.allowLocalModels = false;
-    } catch {
-      // Older transformers.js builds omit this flag.
-    }
-    const cacheOk = await indexedDbAvailable();
-    try {
-      env.useBrowserCache = cacheOk;
-    } catch {
-      // Cache probe failed; continue without IndexedDB weights.
+    const nodeLike = typeof process !== "undefined" && !!process.versions?.node;
+    if (nodeLike) {
+      // Electron's utilityProcess exposes a broken Cache API; Hub downloads
+      // stall after the first small files (~4%) if we use it. Write weights
+      // to the app data dir instead.
+      env.useBrowserCache = false;
+      env.useFSCache = true;
+      env.allowLocalModels = true;
+      try {
+        const { modelsDir } = await import("./paths");
+        env.cacheDir = modelsDir();
+      } catch {
+        // Keep the library default cache dir.
+      }
+    } else {
+      try {
+        env.allowLocalModels = false;
+      } catch {
+        // Older transformers.js builds omit this flag.
+      }
+      const cacheOk = await indexedDbAvailable();
+      try {
+        env.useBrowserCache = cacheOk;
+      } catch {
+        // Cache probe failed; continue without IndexedDB weights.
+      }
     }
   } catch {
     // transformers.js env is optional until the pipeline import.

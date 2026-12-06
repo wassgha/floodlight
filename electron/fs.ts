@@ -56,6 +56,11 @@ function extensionOf(name: string, isDirectory: boolean): string {
   return name.slice(dot + 1).toLowerCase();
 }
 
+/** Absolute path the renderer may read (home, or any path that exists on disk). */
+export function allowedUserPath(input: string): string | null {
+  return resolveUserPath(input);
+}
+
 function resolveUserPath(input: string): string | null {
   if (typeof input !== "string" || input.length === 0) return null;
   try {

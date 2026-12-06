@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "./I18nProvider";
+import { IndexRing } from "./IndexRing";
 import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
 
@@ -15,6 +16,11 @@ export default function IndexProgress() {
     (model.status === "idle" && model.percent === 0 && status.filesPending > 0);
   const showPause = indexing || status.paused;
   if (!showModel && !showPause) return null;
+
+  const indeterminate = Boolean(model.indeterminate) || model.percent < 1;
+  const modelLabel = indeterminate
+    ? t("index.modelBusy")
+    : t("index.model", { percent: model.percent });
 
   return (
     <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800">
@@ -31,10 +37,19 @@ export default function IndexProgress() {
         ) : null}
       </div>
       {showModel ? (
-        <p className="mt-1 text-[11px] text-zinc-400">
-          {t("index.model", { percent: model.percent })}
-          {model.file ? ` · ${model.file}` : ""}
-        </p>
+        <div className="mt-1.5 flex items-center gap-2">
+          <IndexRing
+            done={indeterminate ? 0 : model.percent}
+            total={100}
+            state={indeterminate ? "crawling" : "indexing"}
+            size={16}
+            className="shrink-0 text-sky-600 dark:text-sky-400"
+          />
+          <p className="min-w-0 flex-1 text-[11px] leading-snug text-zinc-400">
+            {modelLabel}
+            {model.file ? ` · ${model.file.split("/").pop()}` : ""}
+          </p>
+        </div>
       ) : null}
     </div>
   );

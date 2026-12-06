@@ -157,7 +157,14 @@ export class EngineHost {
         total,
         etaSec: null,
         fileName: null,
-        state: total === 0 ? "idle" : done >= total ? "done" : "idle",
+        state:
+          this.model.status === "downloading"
+            ? "waiting"
+            : total === 0
+              ? "idle"
+              : done >= total
+                ? "done"
+                : "idle",
       });
     }
     return {

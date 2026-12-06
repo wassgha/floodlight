@@ -111,6 +111,8 @@ export const sv: Record<MessageKey, string> = {
   "index.pause": "Pausa",
   "index.resume": "Återuppta",
   "index.model": "Hämtar den lokala modellen… {percent}%",
+  "index.modelBusy": "Hämtar den lokala modellen…",
+  "index.waiting": "Väntar på modellen",
   "onboard.welcomeTitle": "Välkommen till Floodlight",
   "onboard.welcomeBody": "Floodlight hittar foton, PDF:er och ögonblick i ljud och video efter vad de innehåller — allt på den här enheten. Ingenting lämnar din dator förutom en engångshämtning av sökmodellen.",
   "onboard.modelNote": "Modellen är cirka 250 MB och hämtas en gång.",

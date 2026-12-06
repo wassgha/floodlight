@@ -34,6 +34,12 @@ function spawnHost(): UtilityProcess {
     serviceName: "floodlight-index",
     stdio: "pipe",
   });
+  child.stdout?.on("data", (chunk: string | Uint8Array) => {
+    process.stdout.write(chunk);
+  });
+  child.stderr?.on("data", (chunk: string | Uint8Array) => {
+    process.stderr.write(chunk);
+  });
   child.on("message", (message: unknown) => {
     const data = message as {
       type?: string;

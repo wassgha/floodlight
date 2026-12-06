@@ -79,7 +79,7 @@ export interface DriveProgress {
   total: number;
   etaSec: number | null;
   fileName: string | null;
-  state: "idle" | "crawling" | "indexing" | "paused" | "done" | "error";
+  state: "idle" | "waiting" | "crawling" | "indexing" | "paused" | "done" | "error";
 }
 
 export interface ModelProgress {
@@ -90,6 +90,8 @@ export interface ModelProgress {
   error?: string;
   /** True when EmbeddingGemma 2 is loaded (not the name-only fallback). */
   visual?: boolean;
+  /** Byte total is unknown; show an indeterminate spinner instead of a stuck %. */
+  indeterminate?: boolean;
 }
 
 export interface IndexProgress {

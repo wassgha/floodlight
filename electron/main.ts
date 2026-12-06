@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
-import { registerFsIpc } from "./fs";
+import { allowedUserPath, registerFsIpc } from "./fs";
 import { registerIndexIpc, startIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
@@ -64,6 +64,11 @@ const MIME: Record<string, string> = {
   ".ttf": "font/ttf",
   ".map": "application/json",
   ".txt": "text/plain; charset=utf-8",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
 };
 
 initMainSentry();
@@ -77,6 +82,17 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true,
+    },
+  },
+  {
+    scheme: "media",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+      bypassCSP: true,
     },
   },
 ]);
@@ -97,6 +113,33 @@ function resolveStaticPath(urlPath: string): string | null {
   }
   if (!existsSync(filePath) || !statSync(filePath).isFile()) return null;
   return filePath;
+}
+
+function registerMediaProtocol(): void {
+  protocol.handle("media", async (request) => {
+    const url = new URL(request.url);
+    const filePath = url.searchParams.get("p") ?? decodeURIComponent(url.pathname);
+    const resolved = allowedUserPath(filePath);
+    if (!resolved) {
+      return new Response("Denied", { status: 403, statusText: "Forbidden" });
+    }
+    const fileUrl = pathToFileURL(resolved).toString();
+    const response = await net.fetch(fileUrl, {
+      method: request.method,
+      headers: request.headers,
+    });
+    const headers = new Headers(response.headers);
+    headers.set("Access-Control-Allow-Origin", "*");
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    headers.set("Cache-Control", "no-store");
+    const type = MIME[extname(resolved).toLowerCase()];
+    if (type) headers.set("Content-Type", type);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
 }
 
 function registerAppProtocol(): void {
@@ -441,6 +484,7 @@ if (!gotLock) {
       `[floodlight] ${isDev ? "dev" : "packaged"} v${app.getVersion()} electron ${process.versions.electron}`
     );
     setDesktopLocale(resolveDesktopLocale(app.getLocale()));
+    registerMediaProtocol();
     if (!isDev) {
       await clearCachesIfUpdated();
       registerAppProtocol();

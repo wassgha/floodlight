@@ -18,7 +18,7 @@ import SearchPalette from "./SearchPalette";
 import SettingsMenu from "./SettingsMenu";
 import OnboardingWizard from "./OnboardingWizard";
 import IndexProgress from "./IndexProgress";
-import { DriveIndexRing, driveProgressForPath } from "./IndexRing";
+import { DriveIndexRing, driveProgressForPath, isModelDownloading } from "./IndexRing";
 import { useI18n } from "./I18nProvider";
 import { indexClient } from "@/lib/index/client";
 import { useIndexStatus } from "@/lib/index/use-index";
@@ -62,29 +62,43 @@ export default function FileBrowser() {
     : null;
 
   useEffect(() => {
-    void store.boot();
-    void indexClient.needsOnboarding().then(async (needed) => {
-      if (!needed) return;
-      try {
-        const drives = await indexClient.listDrives();
-        if (Array.isArray(drives) && drives.length > 0) return;
-      } catch {
-        // Worker may still be starting.
-      }
-      setOnboardingNeeded(true);
-    }).catch(() => undefined);
     const desktop = window.floodlightDesktop;
-    if (!desktop) return;
-    window.floodlightOpenFolderPicker = () => {
-      void store.pickFolder();
-    };
-    const unsub = desktop.onMenuCommand((command: MenuCommand) => {
+    if (desktop) {
+      window.floodlightOpenFolderPicker = () => {
+        void store.pickFolder();
+      };
+    }
+    const unsub = desktop?.onMenuCommand((command: MenuCommand) => {
       if (command.type === "open-path") void store.openPath(command.path);
       if (command.type === "clear-recents") store.clearRecents();
       if (command.type === "toggle-search") store.setSearchOpen(true);
     });
+    let cancelled = false;
+    void (async () => {
+      let needed = false;
+      for (let i = 0; i < 25; i++) {
+        try {
+          needed = await indexClient.needsOnboarding();
+          break;
+        } catch {
+          if (i === 24) {
+            needed = Boolean(window.floodlightDesktop);
+          } else {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+      }
+      if (cancelled) return;
+      if (needed) {
+        setOnboardingNeeded(true);
+        await store.boot({ openFolder: false });
+        return;
+      }
+      await store.boot();
+    })();
     return () => {
-      unsub();
+      cancelled = true;
+      unsub?.();
       delete window.floodlightOpenFolderPicker;
     };
     // boot once on mount
@@ -149,6 +163,7 @@ export default function FileBrowser() {
   }, [inlineQuery, searchHits, store.entries]);
 
   const crumbs = store.path ? crumbParts(store.path) : [];
+  const modelDownloading = isModelDownloading(index);
 
   async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
     if (loc != null && window.floodlightDesktop?.openAt) {
@@ -227,7 +242,11 @@ export default function FileBrowser() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-[15.5rem] shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 md:flex dark:border-zinc-800 dark:bg-zinc-950/40">
+        <aside
+          className={`w-[15.5rem] shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 dark:border-zinc-800 dark:bg-zinc-950/40 ${
+            onboardingNeeded ? "hidden" : "hidden md:flex"
+          }`}
+        >
           <div className="px-3 pt-4 pb-2 text-[11px] font-medium tracking-wide text-zinc-400">
             {t("files.locations")}
           </div>
@@ -245,7 +264,13 @@ export default function FileBrowser() {
               >
                 <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
                 <span className="min-w-0 flex-1 truncate">{t(LOCATION_KEYS[loc.id])}</span>
-                <DriveIndexRing progress={driveProgressForPath(loc.path, index.drives)} />
+                <DriveIndexRing
+                  progress={driveProgressForPath(loc.path, index.drives)}
+                  waiting={
+                    modelDownloading &&
+                    index.drives.some((d) => d.path === loc.path)
+                  }
+                />
               </button>
             ))}
             <button
@@ -275,7 +300,13 @@ export default function FileBrowser() {
                 >
                   <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
                   <span className="min-w-0 flex-1 truncate">{recent.name}</span>
-                  <DriveIndexRing progress={driveProgressForPath(recent.id, index.drives)} />
+                  <DriveIndexRing
+                    progress={driveProgressForPath(recent.id, index.drives)}
+                    waiting={
+                      modelDownloading &&
+                      index.drives.some((d) => d.path === recent.id)
+                    }
+                  />
                 </button>
               ))}
               {index.drives
@@ -293,7 +324,7 @@ export default function FileBrowser() {
                   >
                     <FileKindIcon kind="folder" size={15} className={kindTint("folder")} />
                     <span className="min-w-0 flex-1 truncate">{d.label}</span>
-                    <DriveIndexRing progress={d} />
+                    <DriveIndexRing progress={d} waiting={modelDownloading} />
                   </button>
                 ))}
             </div>
@@ -386,7 +417,7 @@ export default function FileBrowser() {
             </div>
           ) : null}
 
-          {onboardingNeeded && !store.path ? (
+          {onboardingNeeded ? (
             <OnboardingWizard
               onDone={() => {
                 setOnboardingNeeded(false);
@@ -394,6 +425,7 @@ export default function FileBrowser() {
                   const drives = rows as DriveRow[];
                   const first = drives[0];
                   if (first) void store.openPath(first.path, first.label);
+                  else void store.boot();
                 });
               }}
             />
@@ -406,12 +438,14 @@ export default function FileBrowser() {
               <Grid
                 entries={visible}
                 drives={index.drives}
+                waiting={modelDownloading}
                 onOpen={(e) => void store.openEntry(e)}
               />
             ) : (
               <List
                 entries={visible}
                 drives={index.drives}
+                waiting={modelDownloading}
                 onOpen={(e) => void store.openEntry(e)}
                 locale={locale}
                 t={t}
@@ -434,12 +468,14 @@ export default function FileBrowser() {
             <Grid
               entries={visible}
               drives={index.drives}
+              waiting={modelDownloading}
               onOpen={(e) => void store.openEntry(e)}
             />
           ) : (
             <List
               entries={visible}
               drives={index.drives}
+              waiting={modelDownloading}
               onOpen={(e) => void store.openEntry(e)}
               locale={locale}
               t={t}
@@ -538,12 +574,14 @@ function EmptyState({
 function List({
   entries,
   drives,
+  waiting = false,
   onOpen,
   locale,
   t,
 }: {
   entries: FileEntry[];
   drives: DriveProgress[];
+  waiting?: boolean;
   onOpen: (entry: FileEntry) => void;
   locale: string;
   t: Translate;
@@ -580,7 +618,12 @@ function List({
                 )}
                 <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                 {entry.isDirectory ? (
-                  <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} />
+                  <DriveIndexRing
+                    progress={driveProgressForPath(entry.path, drives)}
+                    waiting={
+                      waiting && drives.some((d) => d.path === entry.path)
+                    }
+                  />
                 ) : null}
               </td>
               <td className="px-4 py-2 text-zinc-500">{t(kindLabelKey(entry.kind))}</td>
@@ -603,10 +646,12 @@ function List({
 function Grid({
   entries,
   drives,
+  waiting = false,
   onOpen,
 }: {
   entries: FileEntry[];
   drives: DriveProgress[];
+  waiting?: boolean;
   onOpen: (entry: FileEntry) => void;
 }) {
   return (
@@ -631,7 +676,11 @@ function Grid({
           <span className="flex w-full items-start justify-center gap-1">
             <span className="line-clamp-2 min-w-0 text-[12px] leading-snug">{entry.name}</span>
             {entry.isDirectory ? (
-              <DriveIndexRing progress={driveProgressForPath(entry.path, drives)} size={14} />
+              <DriveIndexRing
+                progress={driveProgressForPath(entry.path, drives)}
+                waiting={waiting && drives.some((d) => d.path === entry.path)}
+                size={14}
+              />
             ) : null}
           </span>
         </button>
