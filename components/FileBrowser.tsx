@@ -47,6 +47,11 @@ const LOCATION_KEYS: Record<SpecialFolder, "files.home" | "files.desktop" | "fil
   music: "files.music",
 };
 
+const WEB_PRESETS = [
+  ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"],
+  ["pictures", "Pictures"], ["videos", "Movies"], ["music", "Music"],
+] as const;
+
 const NAV_BUTTON =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 enabled:hover:bg-zinc-100 disabled:opacity-40 dark:enabled:hover:bg-zinc-800";
 
@@ -57,6 +62,23 @@ export default function FileBrowser() {
   const pickerOk = canPickFolder();
   const index = useIndexStatus();
   const [onboardingNeeded, setOnboardingNeeded] = useState(false);
+  const [webFavorites, setWebFavorites] = useState<string[]>(() => {
+    if (isElectron || typeof window === "undefined") return [];
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem("floodlight.favorite-folders") ?? "[]");
+      if (Array.isArray(saved)) return saved.filter((p): p is string => typeof p === "string");
+    } catch { /* Storage may be unavailable in private browsing. */ }
+    return [];
+  });
+
+  function toggleFavorite(folder: string) {
+    const next = webFavorites.includes(folder)
+      ? webFavorites.filter((p) => p !== folder)
+      : [...webFavorites, folder];
+    setWebFavorites(next);
+    try { localStorage.setItem("floodlight.favorite-folders", JSON.stringify(next)); } catch { /* Session only. */ }
+  }
+
   const breadcrumbNav = useRef<HTMLElement>(null);
   const { openPath, path, setSearchOpen } = store;
 
@@ -150,7 +172,11 @@ export default function FileBrowser() {
 
   const visible = store.entries;
   const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
-  const favorites = store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }));
+  const isPresetPath = (folder: string) => WEB_PRESETS.some(([id, name]) =>
+    folder === name || folder === t(LOCATION_KEYS[id]) || (id === "videos" && folder === "Videos"));
+  const favorites = isElectron
+    ? store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }))
+    : (store.ready ? webFavorites : []).filter((folder) => !isPresetPath(folder)).map((path) => ({ id: path, path, label: path.split("/").at(-1) || path }));
   const mounted = index.drives.filter((drive) => drive.enabled !== false && drive.path);
   const coveringMount = path && mounted
     .filter((drive) => folderContains(drive.path, path))
@@ -269,10 +295,32 @@ export default function FileBrowser() {
                 {t("files.locations")}
               </h2>
               <div className="flex flex-col gap-0.5">
+                {store.ready && !isElectron && WEB_PRESETS.map(([id, name]) => {
+                  const label = t(LOCATION_KEYS[id]);
+                  const names = [name, label, ...(id === "videos" ? ["Videos"] : [])];
+                  const known = [path, ...mounted.map((drive) => drive.path), ...store.recents.map((folder) => folder.id)]
+                    .find((folder) => folder && names.includes(folder));
+                  return <SidebarFolder key={id} label={label} selected={Boolean(known && path === known)}
+                    onClick={() => known ? void openPath(known, label) : void store.pickFolder(false)} />;
+                })}
                 {favorites.map((loc) => (
                   <SidebarFolder key={loc.id} label={loc.label} selected={path === loc.path}
                     onClick={() => void openPath(loc.path, loc.label)} />
                 ))}
+                {store.ready && !isElectron && !(path && isPresetPath(path)) && (
+                  <button type="button" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    onClick={async () => {
+                      if (path) return toggleFavorite(path);
+                      const picked = await getFileSource()?.pickFolder();
+                      if (picked?.ok) {
+                        if (!webFavorites.includes(picked.path)) toggleFavorite(picked.path);
+                        await openPath(picked.path, picked.name);
+                      }
+                    }}>
+                    {path && webFavorites.includes(path) ? <X size={15} /> : <Plus size={15} />}
+                    {t(path && webFavorites.includes(path) ? "files.removeFavorite" : "files.addFavorite")}
+                  </button>
+                )}
               </div>
             </section>
             <section>

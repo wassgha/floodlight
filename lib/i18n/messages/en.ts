@@ -60,6 +60,8 @@ export const en = {
   "search.shortcutHint": "{mod}+Shift+Space",
   "search.toOpen": "to open",
   "search.toClose": "to close",
+  "files.addFavorite": "Add to Favorites",
+  "files.removeFavorite": "Remove from Favorites",
   "files.locations": "Favorites",
   "files.unmount": "Unmount {folder}",
   "files.confirmUnmount": "Unmount “{folder}”? Its files will stop appearing in search results and will stay on disk.",

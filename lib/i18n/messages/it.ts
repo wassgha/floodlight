@@ -50,6 +50,8 @@ export const it: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Maiusc+Spazio",
   "search.toOpen": "per aprire",
   "search.toClose": "per chiudere",
+  "files.addFavorite": "Aggiungi ai preferiti",
+  "files.removeFavorite": "Rimuovi dai preferiti",
   "files.locations": "Preferiti",
   "files.unmount": "Smonta {folder}",
   "files.confirmUnmount": "Smontare «{folder}»? I file non appariranno più nei risultati di ricerca e resteranno sul disco.",

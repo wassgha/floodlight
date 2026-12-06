@@ -50,6 +50,8 @@ export const ko: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Shift+Space",
   "search.toOpen": "열기",
   "search.toClose": "닫기",
+  "files.addFavorite": "즐겨찾기에 추가",
+  "files.removeFavorite": "즐겨찾기에서 삭제",
   "files.locations": "즐겨찾기",
   "files.unmount": "{folder} 마운트 해제",
   "files.confirmUnmount": "“{folder}”의 마운트를 해제할까요? 파일은 검색 결과에서 사라지며 디스크에 남습니다.",

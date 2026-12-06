@@ -50,6 +50,8 @@ export const sv: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Skift+Blanksteg",
   "search.toOpen": "för att öppna",
   "search.toClose": "för att stänga",
+  "files.addFavorite": "Lägg till i favoriter",
+  "files.removeFavorite": "Ta bort från favoriter",
   "files.locations": "Favoriter",
   "files.unmount": "Avmontera {folder}",
   "files.confirmUnmount": "Mata ut ”{folder}”? Filerna visas inte längre i sökresultaten och finns kvar på disken.",

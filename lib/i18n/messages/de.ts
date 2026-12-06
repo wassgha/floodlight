@@ -50,6 +50,8 @@ export const de: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Umschalt+Leertaste",
   "search.toOpen": "zum Öffnen",
   "search.toClose": "zum Schließen",
+  "files.addFavorite": "Zu Favoriten hinzufügen",
+  "files.removeFavorite": "Aus Favoriten entfernen",
   "files.locations": "Favoriten",
   "files.unmount": "{folder} aushängen",
   "files.confirmUnmount": "„{folder}“ auswerfen? Die Dateien erscheinen nicht mehr in der Suche und bleiben auf dem Datenträger.",

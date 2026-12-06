@@ -50,6 +50,8 @@ export const ja: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Shift+Space",
   "search.toOpen": "で開く",
   "search.toClose": "で閉じる",
+  "files.addFavorite": "よく使う項目に追加",
+  "files.removeFavorite": "よく使う項目から削除",
   "files.locations": "よく使う項目",
   "files.unmount": "{folder}をアンマウント",
   "files.confirmUnmount": "「{folder}」をアンマウントしますか？ファイルは検索結果に表示されなくなり、ディスクには残ります。",

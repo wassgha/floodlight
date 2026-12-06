@@ -50,6 +50,8 @@ export const zhTW: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Shift+空白鍵",
   "search.toOpen": "開啟",
   "search.toClose": "關閉",
+  "files.addFavorite": "加入喜好項目",
+  "files.removeFavorite": "從喜好項目移除",
   "files.locations": "喜好項目",
   "files.unmount": "卸載 {folder}",
   "files.confirmUnmount": "卸載「{folder}」？其中的檔案將不再出現在搜尋結果中，並會保留在磁碟上。",

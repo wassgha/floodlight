@@ -50,6 +50,8 @@ export const zhCN: Record<MessageKey, string> = {
   "search.shortcutHint": "{mod}+Shift+空格",
   "search.toOpen": "打开",
   "search.toClose": "关闭",
+  "files.addFavorite": "添加到收藏",
+  "files.removeFavorite": "从收藏中移除",
   "files.locations": "收藏",
   "files.unmount": "卸载 {folder}",
   "files.confirmUnmount": "卸载“{folder}”？其中的文件将不再出现在搜索结果中，并会保留在磁盘上。",
