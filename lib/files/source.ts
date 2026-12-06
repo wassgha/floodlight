@@ -202,7 +202,7 @@ function browserSource(): FileSource {
       const picker = (window as Window & {
         showDirectoryPicker?: (options: { startIn: string; mode: "read" }) => Promise<DirectoryHandle>;
       }).showDirectoryPicker;
-      if (picker && defaultPath && ["desktop", "documents", "downloads", "pictures", "videos", "music"].includes(defaultPath)) {
+      if (picker && defaultPath && ["pictures", "videos", "music"].includes(defaultPath)) {
         try {
           const root = await picker.call(window, { startIn: defaultPath, mode: "read" });
           const files: File[] = [];

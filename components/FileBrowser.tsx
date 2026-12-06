@@ -213,6 +213,8 @@ export default function FileBrowser() {
   const coveringMount = path && mounted
     .filter((drive) => folderContains(drive.path, path))
     .sort((a, b) => b.path.length - a.path.length)[0];
+  const retryAccess = () => void store.retryFolderAccess(!isElectron && store.accessPath ? findPreset(store.accessPath.split("/")[0])?.[0] : undefined);
+  const showGrantBar = Boolean(path && store.accessPath === path);
   const showMountPrompt = Boolean(path && index.ready && !store.loading && !store.needsGrant && !coveringMount);
   async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
     if (loc != null && hit.kind !== "pdf" && window.floodlightDesktop?.openAt) {
@@ -420,7 +422,15 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {showMountPrompt && path ? (
+          {showGrantBar ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:bg-red-950/35 dark:text-red-200">
+              <span role="status">{t(store.error ?? "files.grantAccess")}</span>
+              <button type="button" onClick={retryAccess}
+                className="rounded-md bg-red-100 px-2.5 py-1 font-medium hover:bg-red-200 dark:bg-red-900/60 dark:hover:bg-red-900">
+                {t("files.requestAccess")}
+              </button>
+            </div>
+          ) : showMountPrompt && path ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-zinc-100 px-4 py-2.5 text-[12px] text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
               <span>{t("files.indexPrompt")}</span>
               <button type="button" onClick={() => void store.mountFolder(path, folderLabel ?? undefined)}
@@ -506,14 +516,14 @@ export default function FileBrowser() {
         />
       )}
 
-      {store.error || store.accessPath ? (
+      {!showGrantBar && (store.error || store.accessPath) ? (
         <div className="fixed right-4 bottom-4 z-40 flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-zinc-200 bg-white p-3 text-[13px] text-zinc-800 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
           <div className="min-w-0 flex-1">
             <div role="status">
               <p>{t(store.error ?? "files.grantAccess")}</p>
             </div>
             {store.accessPath ? (
-              <button type="button" onClick={() => void store.retryFolderAccess(!isElectron && store.accessPath ? findPreset(store.accessPath.split("/")[0])?.[0] : undefined)}
+              <button type="button" onClick={retryAccess}
                 className="mt-2 rounded-md bg-zinc-100 px-2.5 py-1 font-medium hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">
                 {t("files.requestAccess")}
               </button>
