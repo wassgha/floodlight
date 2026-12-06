@@ -9,6 +9,7 @@ import {
   Grid2x2,
   List as ListIcon,
   Search,
+  Star,
   X,
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
@@ -47,6 +48,19 @@ const LOCATION_KEYS: Record<SpecialFolder, "files.home" | "files.desktop" | "fil
   music: "files.music",
 };
 
+const WEB_ONBOARDING_KEY = "floodlight.onboarding";
+
+function rememberWebOnboarding(needed: boolean) {
+  try {
+    localStorage.setItem(WEB_ONBOARDING_KEY, needed ? "pending" : "complete");
+  } catch { /* The index still records completion when storage is unavailable. */ }
+}
+
+const WEB_PRESETS = [
+  ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"],
+  ["pictures", "Pictures"], ["videos", "Movies"], ["music", "Music"],
+] as const;
+
 const NAV_BUTTON =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 enabled:hover:bg-zinc-100 disabled:opacity-40 dark:enabled:hover:bg-zinc-800";
 
@@ -56,7 +70,25 @@ export default function FileBrowser() {
   const store = useAppStore();
   const pickerOk = canPickFolder();
   const index = useIndexStatus();
+  const completedWebOnboarding = useRef(false);
   const [onboardingNeeded, setOnboardingNeeded] = useState(false);
+  const [webFavorites, setWebFavorites] = useState<string[]>(() => {
+    if (isElectron || typeof window === "undefined") return [];
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem("floodlight.favorite-folders") ?? "[]");
+      if (Array.isArray(saved)) return saved.filter((p): p is string => typeof p === "string");
+    } catch { /* Storage may be unavailable in private browsing. */ }
+    return [];
+  });
+
+  function toggleFavorite(folder: string) {
+    const next = webFavorites.includes(folder)
+      ? webFavorites.filter((p) => p !== folder)
+      : [...webFavorites, folder];
+    setWebFavorites(next);
+    try { localStorage.setItem("floodlight.favorite-folders", JSON.stringify(next)); } catch { /* Session only. */ }
+  }
+
   const breadcrumbNav = useRef<HTMLElement>(null);
   const { openPath, path, setSearchOpen } = store;
 
@@ -102,6 +134,21 @@ export default function FileBrowser() {
       if (command.type === "onboard-done") finishOnboard();
     });
     let cancelled = false;
+    let checked = false;
+    if (!desktop) {
+      // Read the cheap startup hint before waiting for the search worker.
+      // Existing installations without a hint migrate from the engine below.
+      void (async () => {
+        try {
+          const hint = localStorage.getItem(WEB_ONBOARDING_KEY);
+          const fresh = hint === null && typeof indexedDB.databases === "function" &&
+            (await indexedDB.databases()).every((db) => db.name === "floodlight-idb-probe");
+          if ((hint === "pending" || fresh) && !cancelled && !checked && !completedWebOnboarding.current) {
+            setOnboardingNeeded(true);
+          }
+        } catch { /* Use the engine check below. */ }
+      })();
+    }
     void (async () => {
       let needed = false;
       for (let i = 0; i < 25; i++) {
@@ -116,7 +163,12 @@ export default function FileBrowser() {
           }
         }
       }
-      if (cancelled || finishedHere) return;
+      checked = true;
+      if (cancelled || finishedHere || completedWebOnboarding.current) return;
+      if (!desktop) {
+        rememberWebOnboarding(needed);
+        setOnboardingNeeded(needed);
+      }
       if (needed) {
         setOnboardingNeeded(true);
         await store.boot({ openFolder: false });
@@ -137,7 +189,7 @@ export default function FileBrowser() {
   useEffect(() => {
     if (isElectron) return;
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) return;
+      if (onboardingNeeded || isTypingTarget(event.target)) return;
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.shiftKey && !event.altKey && event.code === "Space") {
         event.preventDefault();
@@ -146,15 +198,23 @@ export default function FileBrowser() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setSearchOpen]);
+  }, [onboardingNeeded, setSearchOpen]);
 
   const visible = store.entries;
   const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
-  const favorites = store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }));
+  const isFavorite = path !== null && webFavorites.includes(path);
+  const favoriteLabel = t(isFavorite ? "files.removeFavorite" : "files.addFavorite");
+  const findPreset = (folder: string) => WEB_PRESETS.find(([id, name]) =>
+    folder === name || folder === t(LOCATION_KEYS[id]) || (id === "videos" && folder === "Videos"));
+  const favorites = isElectron
+    ? store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }))
+    : (store.ready ? webFavorites : []).filter((folder) => !findPreset(folder)).map((path) => ({ id: path, path, label: path.split("/").at(-1) || path }));
   const mounted = index.drives.filter((drive) => drive.enabled !== false && drive.path);
   const coveringMount = path && mounted
     .filter((drive) => folderContains(drive.path, path))
     .sort((a, b) => b.path.length - a.path.length)[0];
+  const retryAccess = () => void store.retryFolderAccess(!isElectron && store.accessPath ? findPreset(store.accessPath.split("/")[0])?.[0] : undefined);
+  const showGrantBar = Boolean(path && store.accessPath === path);
   const showMountPrompt = Boolean(path && index.ready && !store.loading && !store.needsGrant && !coveringMount);
   async function openHit(hit: SearchHit | FileEntry, loc?: number | null) {
     if (loc != null && hit.kind !== "pdf" && window.floodlightDesktop?.openAt) {
@@ -170,7 +230,7 @@ export default function FileBrowser() {
 
   return (
     <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
-      <DesktopAppBanner />
+      {!onboardingNeeded && <DesktopAppBanner />}
       <header
         className={`flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80 ${
           chrome.draggable ? "app-drag" : ""
@@ -260,7 +320,7 @@ export default function FileBrowser() {
       <div className="flex min-h-0 flex-1">
         <aside
           className={`w-48 shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 lg:w-[15.5rem] dark:border-zinc-800 dark:bg-zinc-950/40 ${
-            isElectron ? "flex" : onboardingNeeded ? "hidden" : "hidden md:flex"
+            isElectron ? "flex" : "hidden md:flex"
           }`}
         >
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -269,6 +329,14 @@ export default function FileBrowser() {
                 {t("files.locations")}
               </h2>
               <div className="flex flex-col gap-0.5">
+                {store.ready && !isElectron && WEB_PRESETS.map(([id, name]) => {
+                  const label = t(LOCATION_KEYS[id]);
+                  const names = [name, label, ...(id === "videos" ? ["Videos"] : [])];
+                  const known = [path, ...mounted.map((drive) => drive.path), ...store.recents.map((folder) => folder.id)]
+                    .find((folder) => folder && names.includes(folder));
+                  return <SidebarFolder key={id} label={label} selected={Boolean(known && path === known)}
+                    onClick={() => known ? void openPath(known, label) : void store.pickFolder(false, id)} />;
+                })}
                 {favorites.map((loc) => (
                   <SidebarFolder key={loc.id} label={loc.label} selected={path === loc.path}
                     onClick={() => void openPath(loc.path, loc.label)} />
@@ -316,6 +384,20 @@ export default function FileBrowser() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-end gap-2 border-b border-zinc-200/70 px-4 py-2 dark:border-zinc-800">
+            {store.ready && !isElectron && !(path && findPreset(path)) && (
+              <button type="button" title={favoriteLabel} aria-label={favoriteLabel} aria-pressed={isFavorite}
+                className="flex size-8 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                onClick={async () => {
+                  if (path) return toggleFavorite(path);
+                  const picked = await getFileSource()?.pickFolder();
+                  if (picked?.ok) {
+                    if (!webFavorites.includes(picked.path)) toggleFavorite(picked.path);
+                    await openPath(picked.path, picked.name);
+                  }
+                }}>
+                <Star size={16} fill={isFavorite ? "currentColor" : "none"} aria-hidden="true" />
+              </button>
+            )}
             <div className="flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
               <button
                 type="button"
@@ -340,8 +422,16 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {showMountPrompt && path ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-zinc-100 px-4 py-2.5 text-[12px] text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+          {showGrantBar ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-red-900/15 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:border-red-800/40 dark:bg-red-950/35 dark:text-red-200">
+              <span role="status">{t(store.error ?? "files.grantAccess")}</span>
+              <button type="button" onClick={retryAccess}
+                className="rounded-md bg-red-100 px-2.5 py-1 font-medium hover:bg-red-200 dark:bg-red-900/60 dark:hover:bg-red-900">
+                {t("files.requestAccess")}
+              </button>
+            </div>
+          ) : showMountPrompt && path ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-900/10 dark:border-zinc-100/10 bg-zinc-100 px-4 py-2.5 text-[12px] text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
               <span>{t("files.indexPrompt")}</span>
               <button type="button" onClick={() => void store.mountFolder(path, folderLabel ?? undefined)}
                 disabled={Boolean(store.mountingPath)}
@@ -365,18 +455,6 @@ export default function FileBrowser() {
                 {t("onboard.continue")}
               </button>
             </div>
-          ) : onboardingNeeded ? (
-            <OnboardingWizard
-              onDone={() => {
-                setOnboardingNeeded(false);
-                void indexClient.listDrives().then((rows) => {
-                  const drives = rows as DriveRow[];
-                  const first = drives[0];
-                  if (first) void store.openPath(first.path, first.label);
-                  else void store.boot();
-                });
-              }}
-            />
           ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
@@ -421,15 +499,31 @@ export default function FileBrowser() {
         </main>
       </div>
 
-      {store.error || store.accessPath ? (
+      {onboardingNeeded && !isElectron && (
+        <OnboardingWizard
+          onDone={() => {
+            completedWebOnboarding.current = true;
+            rememberWebOnboarding(false);
+            setOnboardingNeeded(false);
+            void store.boot({ openFolder: false });
+            void indexClient.listDrives().then((rows) => {
+              const drives = rows as DriveRow[];
+              const first = drives[0];
+              if (first) void store.openPath(first.path, first.label);
+              else void store.boot();
+            });
+          }}
+        />
+      )}
+
+      {!showGrantBar && (store.error || store.accessPath) ? (
         <div className="fixed right-4 bottom-4 z-40 flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-zinc-200 bg-white p-3 text-[13px] text-zinc-800 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
           <div className="min-w-0 flex-1">
             <div role="status">
               <p>{t(store.error ?? "files.grantAccess")}</p>
-              {store.accessPath ? <p className="mt-0.5 truncate text-[11px] text-zinc-500" title={store.accessPath}>{store.accessPath}</p> : null}
             </div>
             {store.accessPath ? (
-              <button type="button" onClick={() => void store.retryFolderAccess()}
+              <button type="button" onClick={retryAccess}
                 className="mt-2 rounded-md bg-zinc-100 px-2.5 py-1 font-medium hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">
                 {t("files.requestAccess")}
               </button>

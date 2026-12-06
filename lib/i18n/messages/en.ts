@@ -60,6 +60,8 @@ export const en = {
   "search.shortcutHint": "{mod}+Shift+Space",
   "search.toOpen": "to open",
   "search.toClose": "to close",
+  "files.addFavorite": "Add to Favorites",
+  "files.removeFavorite": "Remove from Favorites",
   "files.locations": "Favorites",
   "files.unmount": "Unmount {folder}",
   "files.confirmUnmount": "Unmount “{folder}”? Its files will stop appearing in search results and will stay on disk.",
@@ -84,7 +86,7 @@ export const en = {
   "files.webPrompt":
     "Choose a folder to browse it here, or download the desktop app to search your whole disk.",
   "files.chooseFolder": "Choose folder",
-  "files.grantAccess": "Choose this folder again to preview and open files.",
+  "files.grantAccess": "Grant access again to preview and open files.",
   "files.forward": "Forward",
   "files.path": "Folder path",
   "files.name": "Name",
@@ -133,7 +135,7 @@ export const en = {
   "index.waiting": "Waiting for the model",
   "onboard.welcomeTitle": "Welcome to Floodlight",
   "onboard.welcomeBody":
-    "Floodlight finds photos, PDFs, and moments in audio and video by what they contain — all on this device. Nothing leaves your computer except a one-time download of the search model.",
+    "Find photos, PDFs, and moments in audio and video by their content. Your files stay on this device.",
   "onboard.modelNote": "The model is about 250 MB and is downloaded once.",
   "onboard.foldersTitle": "What should Floodlight search?",
   "onboard.foldersBody":

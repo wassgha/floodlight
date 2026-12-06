@@ -18,7 +18,8 @@ const KIND_HINTS: Array<{ re: RegExp; kind: FileKind }> = [
 const SEMANTIC_Z_MIN = 2;
 const SEMANTIC_COSINE_MIN = 0.35;
 const SMALL_INDEX_COSINE_MIN = 0.65;
-const MIN_BASELINE_FILES = 8;
+// A dozen similar images can contain several genuine matches with no two-sigma outlier.
+const MIN_BASELINE_FILES = 20;
 const MIN_MODALITY_FILES = 20;
 const MIN_STANDARD_DEVIATION = 0.02;
 const KW_WEIGHT = 1.8;

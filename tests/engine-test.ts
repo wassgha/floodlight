@@ -168,6 +168,15 @@ async function testModalityRanking() {
       );
     }
 
+    const basketball = [0.664, 0.664, 0.664, 0.638, 0.631, 0.628, 0.626, 0.620, 0.620, 0.615, 0.592, 0.557];
+    for (const [i, cosine] of basketball.entries()) {
+      await addMedia(`basketball/photo-${i}.jpg`, "image", cosine);
+    }
+    const jerseys = await hybridSearch(db, embedder, { query: "player 9", pathPrefix: "/ranking-fixtures/basketball" });
+    assert(jerseys.map((hit) => hit.name).join(",") === "photo-0.jpg,photo-1.jpg,photo-2.jpg",
+      "a small basketball index returns the three matching photos even when their scores tie");
+    await db.exec("DELETE FROM files");
+
     await addMedia("unrelated.mov", "video", 0.58);
     const smallIndex = await hybridSearch(db, embedder, { query: "stadium" });
     assert(smallIndex.length === 0, "small index rejects a weak cosine without a stable baseline");

@@ -1,19 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useDisplayPath } from "@/hooks/useDisplayPath";
+import DesktopAppBanner from "./DesktopAppBanner";
+import { IndexRing } from "./IndexRing";
 import { LogoGlyph } from "./LogoMark";
+import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
 import {
   filesFromDrop,
   folderFromFiles,
-  openWebFolderPicker,
   rememberWebFolder,
-  subscribeWebFolder,
-  type PickedWebFolder,
 } from "@/lib/files/web-folder";
 import type { DriveSpecial, KindCounts } from "@/lib/engine/types";
 import type { SpecialFolder } from "@/lib/files/types";
@@ -40,81 +40,66 @@ interface Candidate {
 export default function OnboardingWizard({ onDone, standalone = false }: { onDone: () => void; standalone?: boolean }) {
   const { t } = useI18n();
   const displayPath = useDisplayPath();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [launchAtLogin, setLaunchAtLogin] = useState(true);
-  const [indexOnBattery, setIndexOnBattery] = useState(true);
+  const revealPath = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    void (async () => {
-      const source = getFileSource();
-      const next: Candidate[] = [];
-      if (source?.kind === "desktop") {
-        for (const spec of SPECIALS) {
-          const res = await source.special(spec.folder);
-          if (!res.ok) continue;
-          let counts: KindCounts | null = null;
-          try {
-            counts = await indexClient.previewCounts(res.path);
-          } catch {
-            counts = null;
-          }
-          next.push({
-            special: spec.id,
-            path: res.path,
-            label: t(spec.labelKey),
-            counts,
-            selected: spec.id === "pictures" || spec.id === "documents" || spec.id === "desktop",
-          });
-        }
-      }
-      setCandidates(next);
-    })();
-  }, [t]);
-
-  const addFolder = useCallback(async (folder: PickedWebFolder) => {
-    rememberWebFolder(folder);
-    let counts: KindCounts | null = null;
-    try {
-      counts = await indexClient.previewCounts(folder.path, folder.files);
-    } catch {
-      counts = null;
-    }
-    setCandidates((list) => [
-      ...list.filter((c) => c.path !== folder.path),
-      {
-        special: null,
-        path: folder.path,
-        label: folder.name,
-        counts,
-        selected: true,
-        files: folder.files,
-      },
-    ]);
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, []);
 
-  useEffect(() => {
-    if (step !== 2) return;
-    return subscribeWebFolder((folder) => {
-      void addFolder(folder);
-    });
-  }, [step, addFolder]);
+  const { model, launchAtLogin, indexOnBattery } = useIndexStatus();
+  const [grantFailed, setGrantFailed] = useState(false);
+  const [choosing, setChoosing] = useState(false);
 
-  async function addCustom() {
-    if (isElectron) {
-      const source = getFileSource();
-      if (!source) return;
-      const res = await source.pickFolder();
-      if (!res.ok) return;
-      await addFolder({
-        path: res.path,
-        name: res.name,
-        files: res.files ?? [],
-      });
-      return;
+  async function addFolder(path: string, label: string, files?: File[], special: DriveSpecial = null) {
+    if (candidates.some((candidate) => candidate.path === path)) return;
+    let counts: KindCounts | null = null;
+    try {
+      counts = await indexClient.previewCounts(path, files);
+    } catch {
+      // A granted folder can still be indexed if its preview is unavailable.
     }
-    openWebFolderPicker();
+    revealPath.current = path;
+    setCandidates((list) => [
+      ...list.filter((c) => c.path !== path),
+      { path, label, files, special, counts, selected: true },
+    ]);
+  }
+
+  async function chooseFolder(spec?: (typeof SPECIALS)[number]) {
+    const source = getFileSource();
+    if (!source) return;
+    setGrantFailed(false);
+    setChoosing(true);
+    try {
+      const location = spec && source.kind === "desktop" ? await source.special(spec.folder) : null;
+      const picked = await source.pickFolder(location?.ok ? location.path : source.kind === "browser" ? spec?.folder : undefined);
+      if (!picked.ok) {
+        setGrantFailed(picked.code !== "cancelled");
+        return;
+      }
+      let special: DriveSpecial = null;
+      if (source.kind === "browser") {
+        special = SPECIALS.find((item) =>
+          [item.folder, t(item.labelKey), ...(item.id === "videos" ? ["Movies"] : [])]
+            .some((name) => name.toLowerCase() === picked.name.toLowerCase()))?.id ?? null;
+      } else if (location?.ok && location.path === picked.path && spec) {
+        special = spec.id;
+      } else {
+        const paths = await Promise.all(SPECIALS.map((item) => source.special(item.folder)));
+        special = SPECIALS.find((_, i) => paths[i].ok && paths[i].path === picked.path)?.id ?? null;
+      }
+      await addFolder(picked.path, picked.name, picked.files, special);
+    } catch {
+      setGrantFailed(true);
+    } finally {
+      setChoosing(false);
+    }
   }
 
   async function finish() {
@@ -132,37 +117,71 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         launchAtLogin: isElectron ? launchAtLogin : false,
         indexOnBattery,
       });
-      setStep(4);
+      onDone();
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
-      <div className={standalone ? "w-full max-w-lg" : "w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"}>
-        <LogoGlyph size={36} className="text-zinc-800 dark:text-zinc-100" />
+  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle"] as const;
+  const measured = model.status === "downloading" && !model.indeterminate;
+  const modelProgress = model.status !== "ready" && (
+    <div className="min-w-0 flex items-center gap-2 text-[12px] text-zinc-500">
+      {model.status !== "error" && (
+        <span aria-hidden="true"><IndexRing done={model.percent} total={measured ? 100 : 0} state="indexing" size={16} /></span>
+      )}
+      {model.status === "error" ? t("index.modelError") : model.status === "downloading"
+        ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: Math.round(model.percent) })
+        : t("index.modelLoad")}
+    </div>
+  );
+  const content = (
+      <div className="w-full max-w-lg">
+        <div className="flex items-center justify-between">
+          <LogoGlyph size={36} className={`text-zinc-800 dark:text-zinc-100 ${step === 1 ? "welcome-waves" : ""}`} />
+          <ol className="flex items-center gap-1.5">
+            {stepTitles.map((title, i) => (
+              <li key={title} aria-current={step === i + 1 ? "step" : undefined}
+                className={`h-2 rounded-full motion-safe:transition-[width] ${step === i + 1 ? "w-4 bg-sky-600 dark:bg-sky-400" : "w-2 bg-zinc-300 dark:bg-zinc-600"}`}>
+                <span className="sr-only">{t(title)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
         {step === 1 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.welcomeBody")}</p>
             <p className="mt-3 text-[12px] text-zinc-400">{t("onboard.modelNote")}</p>
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="mt-6 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-            >
-              {t("onboard.continue")}
-            </button>
           </>
         ) : null}
         {step === 2 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.foldersBody")}</p>
+            {grantFailed && <p role="alert" className="mt-2 text-[12px]">{t("error.openFolder")}</p>}
             <ul className="mt-4 max-h-64 space-y-1 overflow-auto" data-testid="onboard-folders">
-              {candidates.map((c) => (
-                <li key={c.path} data-testid="onboard-candidate">
+              {[...SPECIALS, ...candidates.filter((c) => !c.special || candidates.find((first) => first.special === c.special) !== c)].map((row) => {
+                const spec = "id" in row ? row : null;
+                const c = "path" in row ? row : candidates.find((candidate) => candidate.special === row.id);
+                if (!c && spec) return (
+                <li key={spec.id} className="flex items-center justify-between gap-2 px-2 py-1.5 text-[13px]">
+                  <span>{t(spec.labelKey)}</span>
+                  <button type="button" disabled={choosing} onClick={() => void chooseFolder(spec)}
+                    aria-label={`${t("files.requestAccess")} (${t(spec.labelKey)})`}
+                    className="rounded-md bg-zinc-100 px-2 py-1 text-[12px] disabled:opacity-50 dark:bg-zinc-800">
+                    {t("files.requestAccess")}
+                  </button>
+                </li>
+                );
+                if (!c) return null;
+                return (
+                <li key={c.path} data-testid="onboard-candidate" ref={(row) => {
+                  if (row && revealPath.current === c.path) {
+                    revealPath.current = null;
+                    row.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+                  }
+                }}>
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
                     <input
                       type="checkbox"
@@ -196,11 +215,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                     </span>
                   </label>
                 </li>
-              ))}
+                );
+              })}
             </ul>
             <button
               type="button"
-              onClick={() => void addCustom()}
+              disabled={choosing}
+              onClick={() => void chooseFolder()}
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
@@ -208,7 +229,11 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               onDrop={(e) => {
                 e.preventDefault();
                 const folder = folderFromFiles(filesFromDrop(e.dataTransfer));
-                if (folder) void addFolder(folder);
+                if (folder && !choosing) {
+                  rememberWebFolder(folder);
+                  setChoosing(true);
+                  void addFolder(folder.path, folder.name, folder.files).finally(() => setChoosing(false));
+                }
               }}
               data-testid="onboard-extra-folder"
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-[12px] text-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -216,78 +241,37 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               <FolderPlus size={14} />
               {t("onboard.extraFolder")}
             </button>
-            <div className="mt-6 flex justify-between">
+          </>
+        ) : null}
+        <div className="mt-6 flex items-center gap-3">
+          {modelProgress}
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {step === 2 && (
               <button type="button" onClick={() => setStep(1)} className="text-[13px] text-zinc-500">
                 {t("common.back")}
               </button>
-              <button
-                type="button"
-                onClick={() => setStep(3)}
-                className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-              >
-                {t("onboard.continue")}
-              </button>
-            </div>
-          </>
-        ) : null}
-        {step === 3 ? (
-          <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.prefsTitle")}</h1>
-            {isElectron ? (
-              <label className="mt-4 flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={launchAtLogin}
-                  onChange={(e) => setLaunchAtLogin(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <span className="block text-[13px]">{t("onboard.launchAtLogin")}</span>
-                  <span className="block text-[11px] text-zinc-400">{t("onboard.launchBody")}</span>
-                </span>
-              </label>
-            ) : null}
-            <label className="mt-3 flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={indexOnBattery}
-                onChange={(e) => setIndexOnBattery(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block text-[13px]">{t("onboard.indexOnBattery")}</span>
-                <span className="block text-[11px] text-zinc-400">{t("onboard.batteryBody")}</span>
-              </span>
-            </label>
-            <div className="mt-6 flex justify-between">
-              <button type="button" onClick={() => setStep(2)} className="text-[13px] text-zinc-500">
-                {t("common.back")}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void finish()}
-                className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
-              >
-                {t("onboard.start")}
-              </button>
-            </div>
-          </>
-        ) : null}
-        {step === 4 ? (
-          <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.doneTitle")}</h1>
-            <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.doneBody")}</p>
-            <button
-              type="button"
-              onClick={onDone}
-              className="mt-6 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
-            >
-              {t("common.close")}
+            )}
+            <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : void finish()}
+              className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
+              {t(step === 1 ? "onboard.continue" : "onboard.start")} <ArrowRight size={15} aria-hidden="true" />
             </button>
-          </>
-        ) : null}
+          </div>
+        </div>
       </div>
-    </div>
+  );
+
+  if (standalone) {
+    return <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">{content}</div>;
+  }
+  return (
+    <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100">
+      <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-[3px]">
+        <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900">
+          {content}
+        </div>
+      </div>
+    </dialog>
   );
 }
