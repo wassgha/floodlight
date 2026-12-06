@@ -261,7 +261,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100">
       <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>
       <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-[3px]">
-        <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900">
           {content}
         </div>
       </div>
