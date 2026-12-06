@@ -71,6 +71,20 @@ function workerExec(): { execPath: string; electronAsNode: boolean } {
   return { execPath: process.execPath, electronAsNode: true };
 }
 
+function mcpDiscoveryFile() {
+  return join(app.getPath("userData"), "mcp-endpoint");
+}
+
+export async function desktopMcpConfig() {
+  await invoke("enableDesktopMcp");
+  const runtime = workerExec();
+  return {
+    command: runtime.execPath,
+    args: [join(dirname(hostScript()), "desktop-relay.mjs"), mcpDiscoveryFile()],
+    ...(runtime.electronAsNode ? { env: { ELECTRON_RUN_AS_NODE: "1" } } : {}),
+  };
+}
+
 function attach(proc: ChildProcess): void {
   proc.stdout?.on("data", (chunk: string | Uint8Array) => {
     process.stdout.write(chunk);
@@ -172,6 +186,7 @@ function spawnHost(): ChildProcess | null {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_PATH: nodePath(),
+    FLOODLIGHT_MCP_DISCOVERY: mcpDiscoveryFile(),
   };
   delete env.ELECTRON_RUN_AS_NODE;
   if (worker.electronAsNode) env.ELECTRON_RUN_AS_NODE = "1";

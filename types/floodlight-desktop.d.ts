@@ -49,6 +49,7 @@ export interface FloodlightDesktop {
   getSearchContext: () => Promise<SearchContext>;
   openSettings: () => void;
   openOnboard: () => void;
+  getMcpConfig: () => Promise<{ command: string; args: string[]; env?: Record<string, string> }>;
   finishOnboard: () => void;
   showMain: () => void;
   closeWindow: () => void;

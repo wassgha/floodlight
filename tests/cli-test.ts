@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { EngineHost } from "../lib/engine/host";
 import { MockEmbedder } from "../lib/engine/embedder";
 import { createNodeAdapter } from "../lib/engine/fs-access";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../mcp/server";
 import { run } from "../cli/floodlight";
 
 process.env.FLOODLIGHT_EMBED = "0";
@@ -34,7 +37,22 @@ async function main() {
     hits.map((h) => ({ path: h.path, kind: h.kind, loc: h.loc, excerpt: h.excerpt, score: h.score }))
   );
   assert(json.includes("notes.md"), "json payload");
-  await host.close();
+  const server = createMcpServer(host);
+  const client = new Client({ name: "cli-test", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const tools = await client.listTools();
+    assert(tools.tools.find((tool) => tool.name === "search")?.inputSchema.properties?.query,
+      "MCP clients can discover the search query argument");
+    const response = await client.callTool({ name: "search", arguments: { query: "invoice", limit: 1 } });
+    assert(!response.isError && JSON.stringify(response.content).includes("notes.md"),
+      "MCP search uses the live host and accepts client arguments");
+  } finally {
+    await client.close();
+    await server.close();
+    await host.close();
+  }
 
   const prev = process.stdout.write.bind(process.stdout);
   const errPrev = process.stderr.write.bind(process.stderr);

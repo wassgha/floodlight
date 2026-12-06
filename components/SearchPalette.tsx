@@ -1,5 +1,8 @@
 "use client";
 
+import DesktopAppBanner from "./DesktopAppBanner";
+import { isElectron } from "@/lib/platform";
+
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CornerDownLeft, FolderOpen, Search, X } from "lucide-react";
 import { useI18n } from "./I18nProvider";
@@ -493,8 +496,13 @@ function SearchGlance({ hit, onClose }: { hit: SearchHit; onClose: () => void })
         event.preventDefault();
         if (!event.repeat) onClose();
       }}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100%-2rem))] max-w-none overflow-auto rounded-xl border border-zinc-200 bg-white p-3 text-zinc-900 shadow-xl backdrop:bg-black/55 backdrop:backdrop-blur-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+      className={isElectron
+        ? "m-auto max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100%-2rem))] max-w-none overflow-auto rounded-xl bg-white text-zinc-900 backdrop:bg-black/55 backdrop:backdrop-blur-sm dark:bg-zinc-900 dark:text-zinc-100"
+        : "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100"}
     >
+      {!isElectron && <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>}
+      <div className={isElectron ? "" : "web-modal-backdrop flex min-h-0 flex-1 items-center justify-center p-4"}>
+      <div className="max-h-full w-full max-w-2xl overflow-auto rounded-xl border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
       <div className="mb-2 flex items-center justify-between gap-3">
         <h2 className="truncate text-sm font-medium">{hit.name}</h2>
         <button type="button" onClick={onClose} aria-label={t("common.close")}
@@ -514,6 +522,8 @@ function SearchGlance({ hit, onClose }: { hit: SearchHit; onClose: () => void })
       {hit.excerpt && hit.excerpt.trim() !== hit.name ? (
         <p className="mt-2 line-clamp-3 text-xs text-zinc-600 dark:text-zinc-400">{hit.excerpt}</p>
       ) : null}
+      </div>
+      </div>
     </dialog>
   );
 }

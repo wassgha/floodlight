@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { allowedUserPath, registerFsIpc } from "./fs";
-import { invokeIndex, registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
+import { desktopMcpConfig, invokeIndex, registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -630,6 +630,10 @@ if (!gotLock) {
   });
   ipcMain.on("window:settings", () => showSettingsWindow());
   ipcMain.on("window:onboard", () => showOnboardWindow());
+  ipcMain.handle("onboard:mcp-config", (event) => {
+    if (event.sender !== onboardWindow?.webContents) throw new Error("Expected onboarding window");
+    return desktopMcpConfig();
+  });
   ipcMain.on("window:onboard-done", (event) => {
     if (event.sender === onboardWindow?.webContents) finishOnboarding();
   });

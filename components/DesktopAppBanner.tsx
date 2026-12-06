@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 import {
   downloadUrlFor,
@@ -61,12 +61,21 @@ function PlatformIcon({ platform }: { platform: Platform }) {
   return null;
 }
 
+let sessionDismissed = false;
+
+function subscribeDismissal(update: () => void) {
+  window.addEventListener("floodlight:banner-dismissed", update);
+  window.addEventListener("storage", update);
+  return () => {
+    window.removeEventListener("floodlight:banner-dismissed", update);
+    window.removeEventListener("storage", update);
+  };
+}
+
 export default function DesktopAppBanner() {
   const { t } = useI18n();
   const platform = usePlatform();
-  const [dismissed, setDismissed] = useState(
-    () => isElectron || readDismissed(),
-  );
+  const dismissed = useSyncExternalStore(subscribeDismissal, () => sessionDismissed || readDismissed(), () => false);
 
   if (isElectron || dismissed || platform === "mobile") return null;
 
@@ -89,8 +98,9 @@ export default function DesktopAppBanner() {
       </a>
       <button
         onClick={() => {
-          setDismissed(true);
+          sessionDismissed = true;
           writeDismissed();
+          window.dispatchEvent(new Event("floodlight:banner-dismissed"));
         }}
         title={t("banner.dismiss")}
         aria-label={t("banner.dismiss")}

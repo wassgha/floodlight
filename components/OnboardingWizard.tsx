@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useDisplayPath } from "@/hooks/useDisplayPath";
+import McpSetup from "./McpSetup";
 import DesktopAppBanner from "./DesktopAppBanner";
 import { IndexRing } from "./IndexRing";
 import { LogoGlyph } from "./LogoMark";
@@ -40,7 +41,7 @@ interface Candidate {
 export default function OnboardingWizard({ onDone, standalone = false }: { onDone: () => void; standalone?: boolean }) {
   const { t } = useI18n();
   const displayPath = useDisplayPath();
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const revealPath = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,13 +118,14 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         launchAtLogin: isElectron ? launchAtLogin : false,
         indexOnBattery,
       });
-      onDone();
+      if (standalone && isElectron) setStep(3);
+      else onDone();
     } finally {
       setBusy(false);
     }
   }
 
-  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle"] as const;
+  const stepTitles = standalone && isElectron ? ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.mcpTitle"] as const : ["onboard.welcomeTitle", "onboard.foldersTitle"] as const;
   const measured = model.status === "downloading" && !model.indeterminate;
   const modelProgress = model.status !== "ready" && (
     <div className="min-w-0 flex items-center gap-2 text-[12px] text-zinc-500">
@@ -243,6 +245,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             </button>
           </>
         ) : null}
+        {step === 3 && <McpSetup />}
         <div className="mt-6 flex items-center gap-3">
           {modelProgress}
           <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -251,9 +254,9 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                 {t("common.back")}
               </button>
             )}
-            <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : void finish()}
+            <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : step === 2 ? void finish() : onDone()}
               className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
-              {t(step === 1 ? "onboard.continue" : "onboard.start")} <ArrowRight size={15} aria-hidden="true" />
+              {t(step === 1 ? "onboard.continue" : step === 2 ? "onboard.start" : "common.close")} <ArrowRight size={15} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -267,7 +270,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-transparent open:flex open:flex-col dark:text-zinc-100">
       <div className="shrink-0 bg-white dark:bg-zinc-950"><DesktopAppBanner /></div>
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/25 p-4 backdrop-blur-[3px]">
+      <div className="flex min-h-0 flex-1 items-center justify-center web-modal-backdrop p-4">
         <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900">
           {content}
         </div>
