@@ -40,10 +40,8 @@ interface Candidate {
 export default function OnboardingWizard({ onDone, standalone = false }: { onDone: () => void; standalone?: boolean }) {
   const { t } = useI18n();
   const displayPath = useDisplayPath();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [launchAtLogin, setLaunchAtLogin] = useState(true);
-  const [indexOnBattery, setIndexOnBattery] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -53,10 +51,12 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     return () => dialog?.close();
   }, []);
 
-  const { model } = useIndexStatus();
+  const { model, launchAtLogin, indexOnBattery } = useIndexStatus();
+  const [grantFailed, setGrantFailed] = useState(false);
   const [choosing, setChoosing] = useState(false);
 
   async function addFolder(path: string, label: string, files?: File[], special: DriveSpecial = null) {
+    if (candidates.some((candidate) => candidate.path === path)) return;
     let counts: KindCounts | null = null;
     try {
       counts = await indexClient.previewCounts(path, files);
@@ -72,15 +72,29 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
   async function chooseFolder(spec?: (typeof SPECIALS)[number]) {
     const source = getFileSource();
     if (!source) return;
+    setGrantFailed(false);
     setChoosing(true);
     try {
       const location = spec && source.kind === "desktop" ? await source.special(spec.folder) : null;
-      const picked = await source.pickFolder(location?.ok ? location.path : undefined);
-      if (!picked.ok) return;
-      const standard = location?.ok ? picked.path === location.path :
-        spec && [spec.folder, t(spec.labelKey), ...(spec.id === "videos" ? ["Movies"] : [])]
-          .some((name) => name.toLowerCase() === picked.name.toLowerCase());
-      await addFolder(picked.path, picked.name, picked.files, standard && spec ? spec.id : null);
+      const picked = await source.pickFolder(location?.ok ? location.path : source.kind === "browser" ? spec?.folder : undefined);
+      if (!picked.ok) {
+        setGrantFailed(picked.code !== "cancelled");
+        return;
+      }
+      let special: DriveSpecial = null;
+      if (source.kind === "browser") {
+        special = SPECIALS.find((item) =>
+          [item.folder, t(item.labelKey), ...(item.id === "videos" ? ["Movies"] : [])]
+            .some((name) => name.toLowerCase() === picked.name.toLowerCase()))?.id ?? null;
+      } else if (location?.ok && location.path === picked.path && spec) {
+        special = spec.id;
+      } else {
+        const paths = await Promise.all(SPECIALS.map((item) => source.special(item.folder)));
+        special = SPECIALS.find((_, i) => paths[i].ok && paths[i].path === picked.path)?.id ?? null;
+      }
+      await addFolder(picked.path, picked.name, picked.files, special);
+    } catch {
+      setGrantFailed(true);
     } finally {
       setChoosing(false);
     }
@@ -101,13 +115,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         launchAtLogin: isElectron ? launchAtLogin : false,
         indexOnBattery,
       });
-      setStep(4);
+      setStep(3);
     } finally {
       setBusy(false);
     }
   }
 
-  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.prefsTitle", "onboard.doneTitle"] as const;
+  const stepTitles = ["onboard.welcomeTitle", "onboard.foldersTitle", "onboard.doneTitle"] as const;
   const measured = model.status === "downloading" && !model.indeterminate;
   const modelProgress = model.status !== "ready" && (
     <div className="min-w-0 flex items-center gap-2 text-[12px] text-zinc-500">
@@ -143,8 +157,12 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
           <>
             <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.foldersBody")}</p>
+            {grantFailed && <p role="alert" className="mt-2 text-[12px]">{t("error.openFolder")}</p>}
             <ul className="mt-4 max-h-64 space-y-1 overflow-auto" data-testid="onboard-folders">
-              {SPECIALS.filter((spec) => !candidates.some((c) => c.special === spec.id)).map((spec) => (
+              {[...SPECIALS, ...candidates.filter((c) => !c.special || candidates.find((first) => first.special === c.special) !== c)].map((row) => {
+                const spec = "id" in row ? row : null;
+                const c = "path" in row ? row : candidates.find((candidate) => candidate.special === row.id);
+                if (!c && spec) return (
                 <li key={spec.id} className="flex items-center justify-between gap-2 px-2 py-1.5 text-[13px]">
                   <span>{t(spec.labelKey)}</span>
                   <button type="button" disabled={choosing} onClick={() => void chooseFolder(spec)}
@@ -153,8 +171,9 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                     {t("files.requestAccess")}
                   </button>
                 </li>
-              ))}
-              {candidates.map((c) => (
+                );
+                if (!c) return null;
+                return (
                 <li key={c.path} data-testid="onboard-candidate">
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
                     <input
@@ -189,7 +208,8 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                     </span>
                   </label>
                 </li>
-              ))}
+                );
+              })}
             </ul>
             <button
               type="button"
@@ -218,50 +238,6 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         ) : null}
         {step === 3 ? (
           <>
-            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.prefsTitle")}</h1>
-            {isElectron ? (
-              <label className="mt-4 flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={launchAtLogin}
-                  onChange={(e) => setLaunchAtLogin(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <span className="block text-[13px]">{t("onboard.launchAtLogin")}</span>
-                  <span className="block text-[11px] text-zinc-400">{t("onboard.launchBody")}</span>
-                </span>
-              </label>
-            ) : null}
-            <label className="mt-3 flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={indexOnBattery}
-                onChange={(e) => setIndexOnBattery(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block text-[13px]">{t("onboard.indexOnBattery")}</span>
-                <span className="block text-[11px] text-zinc-400">{t("onboard.batteryBody")}</span>
-              </span>
-            </label>
-            <div className="mt-6 flex justify-between">
-              <button type="button" onClick={() => setStep(2)} className="text-[13px] text-zinc-500">
-                {t("common.back")}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void finish()}
-                className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
-              >
-                {t("onboard.start")}
-              </button>
-            </div>
-          </>
-        ) : null}
-        {step === 4 ? (
-          <>
             <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.doneTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.doneBody")}</p>
             <button
@@ -282,9 +258,9 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                   {t("common.back")}
                 </button>
               )}
-              <button type="button" disabled={step === 2 && choosing} onClick={() => setStep(step === 1 ? 2 : 3)}
+              <button type="button" disabled={choosing || busy} onClick={() => step === 1 ? setStep(2) : void finish()}
                 className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
-                {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
+                {t(step === 1 ? "onboard.continue" : "onboard.start")} <ArrowRight size={15} aria-hidden="true" />
               </button>
             </div>
           </div>

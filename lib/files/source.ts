@@ -198,7 +198,37 @@ function browserSource(): FileSource {
     async reveal() {
       return { ok: false, code: "unsupported" };
     },
-    async pickFolder() {
+    async pickFolder(defaultPath) {
+      const picker = (window as Window & {
+        showDirectoryPicker?: (options: { startIn: string; mode: "read" }) => Promise<DirectoryHandle>;
+      }).showDirectoryPicker;
+      if (picker && defaultPath && ["desktop", "documents", "downloads", "pictures", "videos", "music"].includes(defaultPath)) {
+        try {
+          const root = await picker.call(window, { startIn: defaultPath, mode: "read" });
+          const files: File[] = [];
+          async function collect(dir: DirectoryHandle, path: string) {
+            for await (const [name, child] of dir.entries()) {
+              if (name.startsWith(".")) continue;
+              const relative = `${path}/${name}`;
+              if (child.kind === "directory") {
+                await collect(child, relative);
+              } else {
+                const file = await child.getFile();
+                Object.defineProperty(file, "webkitRelativePath", { value: relative, configurable: true });
+                files.push(file);
+              }
+            }
+          }
+          await collect(root, root.name);
+          const folder = { path: root.name, name: root.name, files };
+          const { rememberWebFolder } = await import("./web-folder");
+          rememberWebFolder(folder);
+          browserRoots.set(root.name, root);
+          return { ok: true, ...folder };
+        } catch (error) {
+          return { ok: false, code: error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "denied" };
+        }
+      }
       // Chrome's showDirectoryPicker refuses Desktop/Downloads/Documents
       // ("contains system files"); webkitdirectory can open those folders.
       const { pickWebFolder } = await import("./web-folder");
