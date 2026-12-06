@@ -41,8 +41,19 @@ npm run notes:preview   # needs AI_GATEWAY_API_KEY in .env
 The macOS bundle identifier is `pro.floodlight.app`.
 
 Signing is optional. If `CSC_LINK` is unset, the Mac job publishes an **unsigned**
-`.dmg` (Gatekeeper will warn on open). Set the Apple secrets below to sign and
-notarize instead.
+`.dmg` with `identity: null` so electron-builder does **not** ad-hoc re-sign
+Electron Framework (that combination plus quarantine is what Gatekeeper reports
+as “Floodlight is damaged and can’t be opened”). After a browser download:
+
+```bash
+xattr -cr ~/Downloads/Floodlight-mac-arm64.dmg
+# then copy Floodlight.app to /Applications and:
+xattr -cr /Applications/Floodlight.app
+```
+
+Right-click the app → **Open** the first time. Set the Apple secrets below to
+sign and notarize instead — the Mac job then drops `identity: null` and uses
+the Developer ID cert.
 
 Set these under **Settings → Secrets and variables → Actions**.
 A single Developer ID cert + App Store Connect API key works across app IDs.

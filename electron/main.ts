@@ -15,8 +15,8 @@ import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
-import { registerFsIpc } from "./fs";
-import { registerIndexIpc } from "./index-ipc";
+import { allowedUserPath, registerFsIpc } from "./fs";
+import { registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -24,10 +24,12 @@ import {
   type RecentFolder,
 } from "./menu";
 import {
+  desktopText as t,
   isDesktopLocale,
   resolveDesktopLocale,
   setDesktopLocale,
 } from "./locale";
+import { createStatusTray, refreshStatusTray } from "./tray";
 
 const isDev = !app.isPackaged;
 const DEV_SERVER_URL = process.env.ELECTRON_START_URL ?? "http://localhost:3000";
@@ -45,6 +47,8 @@ const TITLE_BAR_HEIGHT = 48;
 const TRAFFIC_LIGHT_HEIGHT = 12;
 
 const SEARCH_SHORTCUT = "CommandOrControl+Shift+Space";
+/** Overlay while Floodlight is focused — not global, so it doesn't steal from other apps. */
+const SEARCH_SHORTCUT_LOCAL = "CommandOrControl+K";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -64,6 +68,11 @@ const MIME: Record<string, string> = {
   ".ttf": "font/ttf",
   ".map": "application/json",
   ".txt": "text/plain; charset=utf-8",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
 };
 
 initMainSentry();
@@ -77,6 +86,17 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true,
+    },
+  },
+  {
+    scheme: "media",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+      bypassCSP: true,
     },
   },
 ]);
@@ -97,6 +117,33 @@ function resolveStaticPath(urlPath: string): string | null {
   }
   if (!existsSync(filePath) || !statSync(filePath).isFile()) return null;
   return filePath;
+}
+
+function registerMediaProtocol(): void {
+  protocol.handle("media", async (request) => {
+    const url = new URL(request.url);
+    const filePath = url.searchParams.get("p") ?? decodeURIComponent(url.pathname);
+    const resolved = allowedUserPath(filePath);
+    if (!resolved) {
+      return new Response("Denied", { status: 403, statusText: "Forbidden" });
+    }
+    const fileUrl = pathToFileURL(resolved).toString();
+    const response = await net.fetch(fileUrl, {
+      method: request.method,
+      headers: request.headers,
+    });
+    const headers = new Headers(response.headers);
+    headers.set("Access-Control-Allow-Origin", "*");
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    headers.set("Cache-Control", "no-store");
+    const type = MIME[extname(resolved).toLowerCase()];
+    if (type) headers.set("Content-Type", type);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
 }
 
 function registerAppProtocol(): void {
@@ -155,15 +202,38 @@ const pendingCommands = new WeakMap<WebContents, MenuCommand[]>();
 
 let mainWindow: BrowserWindow | null = null;
 let searchWindow: BrowserWindow | null = null;
+let settingsWindow: BrowserWindow | null = null;
+let onboardWindow: BrowserWindow | null = null;
 
 function loadRenderer(win: BrowserWindow, path: string): void {
   if (isDev) {
-    const url = new URL(path, DEV_SERVER_URL);
-    void win.loadURL(url.toString());
+    const url = new URL(path, DEV_SERVER_URL).toString();
+    console.log("[floodlight] loading", url);
+    void win.loadURL(url);
     return;
   }
   const appPath = path === "/" ? "/" : path.endsWith("/") ? path : `${path}/`;
-  void win.loadURL(`app://localhost${appPath}`);
+  const url = `app://localhost${appPath}`;
+  console.log("[floodlight] loading", url);
+  void win.loadURL(url);
+}
+
+/** next dev sets COOP/COEP for the web app; those headers stall Electron's window. */
+function stripDevIsolationHeaders(): void {
+  if (!isDev) return;
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...(details.responseHeaders ?? {}) };
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (
+        lower === "cross-origin-opener-policy" ||
+        lower === "cross-origin-embedder-policy"
+      ) {
+        delete headers[key];
+      }
+    }
+    callback({ responseHeaders: headers });
+  });
 }
 
 function attachNavigationGuards(win: BrowserWindow): void {
@@ -207,6 +277,10 @@ function dispatchMenuCommand(command: MenuCommand): void {
     toggleSearchWindow();
     return;
   }
+  if (command.type === "open-settings") {
+    showSettingsWindow();
+    return;
+  }
   const win = mainWindow ?? createMainWindow();
   win.show();
   win.focus();
@@ -229,7 +303,9 @@ function createMainWindow(): BrowserWindow {
     minHeight: MIN_SIZE.height,
     backgroundColor: "#fafafa",
     title: "Floodlight",
-    show: false,
+    // Show immediately. Waiting on ready-to-show hid the window entirely when
+    // the first paint never came (COOP/COEP on next dev, slow index host).
+    show: true,
     ...(isMac
       ? {
           titleBarStyle: "hidden" as const,
@@ -248,7 +324,9 @@ function createMainWindow(): BrowserWindow {
   });
   mainWindow = win;
 
-  win.once("ready-to-show", () => win.show());
+  win.webContents.once("did-fail-load", (_event, code, desc, url) => {
+    console.error("[floodlight] renderer failed to load", { code, desc, url });
+  });
   win.webContents.on("did-start-navigation", (event) => {
     if (event.isSameDocument) return;
     readyRenderers.delete(win.webContents);
@@ -349,11 +427,111 @@ function toggleSearchWindow(): void {
   showSearchWindow();
 }
 
+function isAuxWindow(win: BrowserWindow | null): boolean {
+  return (
+    win === searchWindow || win === settingsWindow || win === onboardWindow
+  );
+}
+
+function showMainWindow(): BrowserWindow {
+  const win = createMainWindow();
+  win.show();
+  win.focus();
+  return win;
+}
+
+function createAuxWindow(opts: {
+  width: number;
+  height: number;
+  title: string;
+  path: string;
+}): BrowserWindow {
+  const win = new BrowserWindow({
+    width: opts.width,
+    height: opts.height,
+    minWidth: 360,
+    minHeight: 420,
+    show: true,
+    title: opts.title,
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  attachNavigationGuards(win);
+  loadRenderer(win, opts.path);
+  return win;
+}
+
+function showSettingsWindow(): void {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+  const win = createAuxWindow({
+    width: 420,
+    height: 680,
+    title: t("settingsTitle"),
+    path: "/settings",
+  });
+  settingsWindow = win;
+  win.on("closed", () => {
+    if (settingsWindow === win) settingsWindow = null;
+  });
+}
+
+function showOnboardWindow(): void {
+  if (onboardWindow && !onboardWindow.isDestroyed()) {
+    onboardWindow.show();
+    onboardWindow.focus();
+    return;
+  }
+  const win = createAuxWindow({
+    width: 560,
+    height: 740,
+    title: t("onboardTitle"),
+    path: "/onboard",
+  });
+  onboardWindow = win;
+  win.on("closed", () => {
+    if (onboardWindow === win) onboardWindow = null;
+  });
+}
+
+function finishOnboarding(): void {
+  if (onboardWindow && !onboardWindow.isDestroyed()) {
+    onboardWindow.close();
+  }
+  showMainWindow();
+  dispatchMenuCommand({ type: "onboard-done" });
+}
+
+let localSearchShortcut = false;
+
+function registerLocalSearchShortcut(): void {
+  if (localSearchShortcut) return;
+  localSearchShortcut = globalShortcut.register(SEARCH_SHORTCUT_LOCAL, () => {
+    toggleSearchWindow();
+  });
+}
+
+function unregisterLocalSearchShortcut(): void {
+  if (!localSearchShortcut) return;
+  globalShortcut.unregister(SEARCH_SHORTCUT_LOCAL);
+  localSearchShortcut = false;
+}
+
 let quitting = false;
 
-const gotLock = app.requestSingleInstanceLock();
+// Dev must not share the packaged app's lock — a Gatekeeper-blocked launch or
+// a previous electron:dev can hold it and this process would exit with no window.
+const gotLock = isDev || app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  console.error("[floodlight] another instance is already running; exiting.");
+  app.exit(0);
 } else {
   app.on("second-instance", () => {
     showSearchWindow();
@@ -370,6 +548,7 @@ if (!gotLock) {
     if (!isDesktopLocale(value)) return;
     setDesktopLocale(value);
     buildAppMenu();
+    refreshStatusTray();
   });
   ipcMain.on("menu:set-recents", (_event, value: unknown) => {
     if (!Array.isArray(value)) return;
@@ -387,11 +566,17 @@ if (!gotLock) {
     flushPendingCommands(event.sender);
   });
   ipcMain.on("search:hide", () => hideSearchWindow());
+  ipcMain.on("search:show", () => showSearchWindow());
+  ipcMain.on("window:settings", () => showSettingsWindow());
+  ipcMain.on("window:onboard", () => showOnboardWindow());
+  ipcMain.on("window:onboard-done", () => finishOnboarding());
+  ipcMain.on("window:show-main", () => showMainWindow());
+  ipcMain.on("window:close-self", (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
   ipcMain.on("search:reveal-main", (_event, path: unknown) => {
     hideSearchWindow();
-    const win = createMainWindow();
-    win.show();
-    win.focus();
+    const win = showMainWindow();
     if (typeof path === "string" && path.length > 0) {
       win.webContents.send("menu:command", {
         type: "open-path",
@@ -403,32 +588,65 @@ if (!gotLock) {
   registerFsIpc();
   registerIndexIpc();
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    event.preventDefault();
     quitting = true;
     globalShortcut.unregisterAll();
+    void Promise.race([
+      stopIndexHost(),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]).finally(() => {
+      app.quit();
+    });
   });
 
   app.whenReady().then(async () => {
+    console.log(
+      `[floodlight] ${isDev ? "dev" : "packaged"} v${app.getVersion()} electron ${process.versions.electron}`
+    );
     setDesktopLocale(resolveDesktopLocale(app.getLocale()));
+    registerMediaProtocol();
     if (!isDev) {
       await clearCachesIfUpdated();
       registerAppProtocol();
+    } else {
+      stripDevIsolationHeaders();
     }
     buildAppMenu(dispatchMenuCommand);
     createMainWindow();
-    createSearchWindow();
+    try {
+      startIndexHost();
+    } catch (err) {
+      console.error("[floodlight] index host failed to start", err);
+    }
+    createStatusTray({
+      showSearch: () => showSearchWindow(),
+      showMain: () => showMainWindow(),
+      showSettings: () => showSettingsWindow(),
+    });
     const registered = globalShortcut.register(SEARCH_SHORTCUT, () => {
       toggleSearchWindow();
     });
     if (!registered) {
       console.warn(`Failed to register global shortcut ${SEARCH_SHORTCUT}`);
     }
+    registerLocalSearchShortcut();
+    app.on("browser-window-focus", () => {
+      registerLocalSearchShortcut();
+    });
+    app.on("browser-window-blur", () => {
+      setTimeout(() => {
+        if (!BrowserWindow.getFocusedWindow()) unregisterLocalSearchShortcut();
+      }, 40);
+    });
     initAutoUpdater();
 
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().filter((w) => w !== searchWindow).length === 0) {
-        createMainWindow();
-      }
+      const others = BrowserWindow.getAllWindows().filter(
+        (w) => !w.isDestroyed() && !isAuxWindow(w)
+      );
+      if (others.length === 0) createMainWindow();
     });
   });
 

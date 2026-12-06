@@ -15,6 +15,16 @@ The first release is a **system-wide visual search overlay** — the same keyboa
 
 See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.com/wassgha/floodlight/releases) page. Desktop builds auto-update from GitHub Releases. Prefer the browser? Open the [web app](https://floodlight.pro) — pick a folder, browse, and search.
 
+Unsigned macOS builds (no Developer ID yet) are blocked by Gatekeeper as “damaged” after a browser download. Clear the quarantine flag, then open the app:
+
+```bash
+xattr -cr ~/Downloads/Floodlight.app
+# or, if you still have the disk image:
+xattr -cr ~/Downloads/Floodlight-mac-arm64.dmg
+```
+
+Then right-click the app → **Open**.
+
 - 🔒 **Private by design** — no auth, no uploads; indexing and search stay on-device
 - 🔎 **Floating search** — `⌘⇧Space` / `Ctrl+Shift+Space` from anywhere in the desktop app
 - 📁 **File browser** — locations, recents, list/grid, open and reveal in the OS
@@ -37,7 +47,7 @@ See [floodlight.pro](https://floodlight.pro) or the [Releases](https://github.co
 ```bash
 npm install
 npm run dev            # Next.js web app (http://localhost:3000)
-npm run electron:dev   # Electron shell + Next.js dev server
+npm run electron:dev   # Electron shell + Next.js dev server (first run downloads Electron)
 npm run build          # production web build
 npm run dist           # unsigned desktop installers into dist/
 npm run lint           # eslint

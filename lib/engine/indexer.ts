@@ -1,6 +1,6 @@
 import type { EngineDb } from "./db";
 import { vecLiteral, VECTOR_SQL_TYPE } from "./db";
-import { listDrives } from "./drives";
+import { getDrive, listDrives } from "./drives";
 import { crawlDrive, countKinds, type CrawledFile } from "./crawl";
 import type { Embedder } from "./embedder";
 import { extractFile, indexOrder } from "./extract";
@@ -39,7 +39,11 @@ export class Indexer {
 
   async run(driveId?: number): Promise<void> {
     const drives = (await listDrives(this.db)).filter((d) => d.enabled);
-    const selected = driveId ? drives.filter((d) => d.id === driveId) : drives;
+    const want = driveId == null ? null : Number(driveId);
+    const selected =
+      want != null && Number.isFinite(want)
+        ? drives.filter((d) => d.id === want)
+        : drives;
     for (const drive of selected) {
       if (this.options.isCancelled?.()) return;
       await this.runDrive(drive.id, drive.path, drive.label);
@@ -47,9 +51,23 @@ export class Indexer {
   }
 
   private async runDrive(driveId: number, root: string, label: string): Promise<void> {
+    const live = await getDrive(this.db, Number(driveId));
+    if (!live) {
+      console.warn("[floodlight] skip missing drive", driveId);
+      return;
+    }
+    driveId = live.id;
+    root = live.path;
+    label = live.label;
     this.emitIndex(driveId, label, 0, 1, "crawling", null, null, root);
     const crawled = await crawlDrive(this.options.adapter, root);
-    await this.syncFiles(driveId, crawled);
+    try {
+      await this.syncFiles(driveId, crawled);
+    } catch (err) {
+      console.error("[floodlight] file sync failed", root, err);
+      this.emitIndex(driveId, label, 0, 0, "error", null, null, root);
+      return;
+    }
     const pending = await this.pendingFiles(driveId);
     const ordered = pending.sort(
       (a, b) => indexOrder(a.kind) - indexOrder(b.kind) || a.path.localeCompare(b.path)
@@ -79,7 +97,23 @@ export class Indexer {
         batch.push(first);
         i += 1;
       }
-      await Promise.all(batch.map((file) => this.indexOne(file)));
+      await Promise.all(
+        batch.map(async (file) => {
+          try {
+            await this.indexOne(file);
+          } catch (err) {
+            console.warn("[floodlight] index failed", file.path, err);
+            try {
+              await this.db.query(
+                `UPDATE files SET state = 'failed', detail = $1 WHERE id = $2`,
+                [pgText(err instanceof Error ? err.message : String(err)), file.id]
+              );
+            } catch {
+              // Keep crawling even if the error row cannot be written.
+            }
+          }
+        })
+      );
       done += batch.length;
       const elapsed = (Date.now() - started) / 1000;
       const rate = done / Math.max(elapsed, 0.2);
@@ -114,6 +148,16 @@ export class Indexer {
   }
 
   private async syncFiles(driveId: number, crawled: CrawledFile[]): Promise<void> {
+    const id = Number(driveId);
+    if (!Number.isFinite(id) || id < 1) return;
+    const present = await this.db.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM drives WHERE id = $1",
+      [id]
+    );
+    if (Number(present.rows[0]?.n ?? 0) < 1) {
+      console.warn("[floodlight] skip file sync; drive missing", id);
+      return;
+    }
     const existing = await this.db.query<{
       id: string;
       path: string;
@@ -123,7 +167,7 @@ export class Indexer {
       size: string | null;
     }>(
       "SELECT id, path, mtime, inode, device, size FROM files WHERE drive_id = $1",
-      [driveId]
+      [id]
     );
     const byPath = new Map(existing.rows.map((r) => [r.path, r]));
     const byInode = new Map<string, (typeof existing.rows)[0]>();
@@ -161,7 +205,7 @@ export class Indexer {
                kind = excluded.kind,
                state = 'pending'`,
             [
-              driveId,
+              id,
               file.path,
               rel,
               file.kind,
@@ -174,7 +218,7 @@ export class Indexer {
           continue;
         }
         const changed =
-          (current.mtime ?? 0) !== file.mtime ||
+          Math.abs(Number(current.mtime ?? 0) - file.mtime) > 1 ||
           Number(current.size ?? 0) !== file.size;
         if (changed) {
           await tx.query(
@@ -261,8 +305,8 @@ export class Indexer {
             seg.modality,
             seg.loc,
             seg.locEnd,
-            seg.excerpt,
-            seg.body,
+            pgText(seg.excerpt),
+            pgText(seg.body),
             embedding,
           ]
         );
@@ -272,7 +316,7 @@ export class Indexer {
          WHERE id = $4`,
         [
           extracted.state,
-          extracted.detail,
+          pgText(extracted.detail),
           JSON.stringify(extracted.info),
           file.id,
         ]
@@ -283,4 +327,10 @@ export class Indexer {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** PGlite rejects NUL bytes in text columns (`invalid byte sequence for encoding "UTF8": 0x00`). */
+function pgText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return value.replace(/\0/g, "");
 }

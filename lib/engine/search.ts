@@ -1,6 +1,6 @@
 import type { FileKind, Modality } from "../index/types";
 import { formatTime } from "../search/format";
-import { rankMatches } from "../search/match";
+import { queryTokens, rankMatches, scoreMatch } from "../search/match";
 import type { EngineDb } from "./db";
 import { vecLiteral, VECTOR_SQL_TYPE } from "./db";
 import type { Embedder } from "./embedder";
@@ -14,6 +14,18 @@ const KIND_HINTS: Array<{ re: RegExp; kind: FileKind }> = [
   { re: /\b(pdf)\b/i, kind: "pdf" },
   { re: /\b(doc|document|invoice|receipt|contract)\b/i, kind: "doc" },
 ];
+
+/**
+ * Cosine distance above this is treated as unrelated. Dummy / mixed-space
+ * embeddings cluster around ~1.0 and used to drown out filename matches.
+ */
+const VEC_DIST_MAX = 0.82;
+const VEC_WEIGHT = 2.2;
+const KW_WEIGHT = 1.8;
+const KW_INVOICE_WEIGHT = 2.6;
+const NAME_WEIGHT = 1.15;
+const NAME_SUBSTRING = 3.2;
+const KIND_HINT_BONUS = 0.35;
 
 export function hintKind(query: string): FileKind | null {
   for (const { re, kind } of KIND_HINTS) {
@@ -48,15 +60,6 @@ function appendPathPrefix(
   params.push(p);
   const i = params.length;
   return `AND (f.path = $${i} OR starts_with(f.path, $${i} || '/'))`;
-}
-
-function zscores(values: number[]): number[] {
-  if (values.length === 0) return [];
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  let varSum = 0;
-  for (const v of values) varSum += (v - mean) ** 2;
-  const std = Math.sqrt(varSum / values.length) || 1;
-  return values.map((v) => (v - mean) / std);
 }
 
 function formatMatchLabel(
@@ -94,6 +97,55 @@ interface RawRow {
   kw: number | null;
 }
 
+function fileName(path: string): string {
+  return path.replace(/\\/g, "/").split("/").pop() ?? path;
+}
+
+function nameBonus(path: string, query: string): number {
+  const name = fileName(path);
+  const item = { name, path };
+  let score = scoreMatch(item, query) * NAME_WEIGHT;
+  const hay = `${name} ${path}`.replace(/[-_./\\]+/g, " ").toLowerCase();
+  const needle = query.toLowerCase().trim();
+  if (needle && (name.toLowerCase().includes(needle) || hay.includes(needle))) {
+    score += NAME_SUBSTRING;
+  }
+  return score;
+}
+
+function toHit(
+  row: Pick<
+    RawRow,
+    | "file_id"
+    | "path"
+    | "file_kind"
+    | "size"
+    | "mtime"
+    | "loc"
+    | "loc_end"
+    | "excerpt"
+    | "segment_kind"
+    | "modality"
+  >,
+  score: number
+): SearchHit {
+  return {
+    fileId: Number(row.file_id),
+    path: row.path,
+    name: fileName(row.path),
+    kind: row.file_kind,
+    size: row.size == null ? null : Number(row.size),
+    mtime: row.mtime,
+    score,
+    loc: row.loc,
+    locEnd: row.loc_end,
+    excerpt: row.excerpt,
+    segmentKind: row.segment_kind,
+    modality: row.modality,
+    matchLabel: formatMatchLabel(row.segment_kind, row.loc, row.loc_end),
+  };
+}
+
 export async function hybridSearch(
   db: EngineDb,
   embedder: Embedder,
@@ -104,6 +156,9 @@ export async function hybridSearch(
   const limit = options.limit ?? 40;
   const hinted = options.kind ?? hintKind(query);
   const invoice = isInvoiceLike(query);
+  const pathPrefix = options.pathPrefix ?? null;
+  const driveId = options.driveId ?? null;
+  const kwWeight = invoice ? KW_INVOICE_WEIGHT : KW_WEIGHT;
 
   let queryVec: Float32Array | null = null;
   try {
@@ -112,97 +167,93 @@ export async function hybridSearch(
     queryVec = null;
   }
 
-  const pathPrefix = options.pathPrefix ?? null;
-  const rows = queryVec
-    ? await vectorSearch(db, query, vecLiteral(queryVec), options.driveId ?? null, pathPrefix)
-    : await keywordSearch(db, query, options.driveId ?? null, pathPrefix);
+  const [vecRows, kwRows, nameHits] = await Promise.all([
+    queryVec
+      ? vectorSearch(db, vecLiteral(queryVec), driveId, pathPrefix, embedder.visual)
+      : Promise.resolve([] as RawRow[]),
+    keywordSearch(db, query, driveId, pathPrefix),
+    nameFallback(db, query, limit, hinted, pathPrefix),
+  ]);
 
-  if (rows.length === 0) {
-    return nameFallback(db, query, limit, hinted, pathPrefix);
+  const merged = new Map<string, RawRow>();
+  for (const row of vecRows) {
+    merged.set(`${row.file_id}:${row.loc}:${row.segment_kind}`, { ...row });
   }
-
-  const byMod = new Map<Modality, RawRow[]>();
-  for (const row of rows) {
-    const list = byMod.get(row.modality) ?? [];
-    list.push(row);
-    byMod.set(row.modality, list);
-  }
-  const zById = new Map<string, number>();
-  for (const [, list] of byMod) {
-    const sims = list.map((r) => (r.dist == null ? 0 : 1 - r.dist));
-    const zs = zscores(sims);
-    list.forEach((r, i) => {
-      zById.set(`${r.file_id}:${r.loc}:${r.segment_kind}`, zs[i]);
-    });
-  }
-
-  const best = new Map<string, SearchHit & { raw: number }>();
-  for (const row of rows) {
-    const z = zById.get(`${row.file_id}:${row.loc}:${row.segment_kind}`) ?? 0;
-    const kw = row.kw ?? 0;
-    let score = z + kw * (invoice ? 1.4 : 0.35);
-    if (hinted && row.file_kind === hinted) score += 0.35;
-    const name = row.path.replace(/\\/g, "/").split("/").pop() ?? row.path;
-    const hay = `${name} ${row.path}`.replace(/[-_./\\]+/g, " ").toLowerCase();
-    const needle = query.toLowerCase();
-    if (name.toLowerCase().includes(needle) || hay.includes(needle)) score += 2.5;
-    const hit: SearchHit & { raw: number } = {
-      fileId: Number(row.file_id),
-      path: row.path,
-      name,
-      kind: row.file_kind,
-      size: row.size == null ? null : Number(row.size),
-      mtime: row.mtime,
-      score,
-      loc: row.loc,
-      locEnd: row.loc_end,
-      excerpt: row.excerpt,
-      segmentKind: row.segment_kind,
-      modality: row.modality,
-      matchLabel: formatMatchLabel(row.segment_kind, row.loc, row.loc_end),
-      raw: score,
-    };
-    const prev = best.get(row.path);
-    if (!prev || hit.score > prev.score) best.set(row.path, hit);
-  }
-
-  const hits: SearchHit[] = [...best.values()].sort((a, b) => b.score - a.score);
-  if (hits.length < 3) {
-    const extra = await nameFallback(db, query, limit, hinted, pathPrefix);
-    for (const h of extra) {
-      if (!best.has(h.path)) hits.push(h);
+  for (const row of kwRows) {
+    const key = `${row.file_id}:${row.loc}:${row.segment_kind}`;
+    const prev = merged.get(key);
+    if (!prev) {
+      merged.set(key, { ...row });
+      continue;
     }
-    hits.sort((a, b) => b.score - a.score);
+    prev.kw = row.kw;
+    if (prev.dist == null) prev.dist = row.dist;
   }
-  return hits.slice(0, limit);
+
+  const best = new Map<string, SearchHit>();
+
+  function consider(hit: SearchHit): void {
+    const prev = best.get(hit.path);
+    if (!prev || hit.score > prev.score) best.set(hit.path, hit);
+  }
+
+  for (const row of merged.values()) {
+    const dist = row.dist;
+    const vecScore =
+      dist != null && Number.isFinite(dist) && dist < VEC_DIST_MAX
+        ? (1 - dist) * VEC_WEIGHT
+        : 0;
+    const kwScore = (row.kw ?? 0) * kwWeight;
+    let score = vecScore + kwScore;
+    if (hinted && row.file_kind === hinted) score += KIND_HINT_BONUS;
+    if (score <= 0) continue;
+    consider(toHit(row, score));
+  }
+
+  for (const hit of best.values()) {
+    hit.score += nameBonus(hit.path, query);
+  }
+
+  for (const hit of nameHits) {
+    if (!best.has(hit.path)) best.set(hit.path, hit);
+  }
+
+  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 async function vectorSearch(
   db: EngineDb,
-  query: string,
   vec: string,
   driveId: number | null,
-  pathPrefix: string | null
+  pathPrefix: string | null,
+  visual: boolean
 ): Promise<RawRow[]> {
-  const params: unknown[] = [vec, query];
+  const params: unknown[] = [vec, VEC_DIST_MAX];
   let driveClause = "";
   if (driveId != null) {
     params.push(driveId);
     driveClause = `AND f.drive_id = $${params.length}`;
   }
   const pathClause = appendPathPrefix(params, pathPrefix);
+  // Name embeddings of shared folder paths cluster together and drown out
+  // real matches. Until a vision encoder is loaded, only search text segments.
+  const modalityClause = visual
+    ? `AND s.modality IN ('text', 'image', 'audio', 'video')`
+    : `AND s.modality = 'text'`;
   const res = await db.query<RawRow>(
     `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
             s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
             (s.embedding <=> $1::${VECTOR_SQL_TYPE}) AS dist,
-            ts_rank_cd(s.tsv, plainto_tsquery('simple', $2)) AS kw
+            NULL::float8 AS kw
      FROM segments s
      JOIN files f ON f.id = s.file_id
      JOIN drives d ON d.id = f.drive_id
      WHERE d.enabled ${driveClause} ${pathClause}
-       AND (s.embedding IS NOT NULL OR s.tsv @@ plainto_tsquery('simple', $2))
-     ORDER BY dist NULLS LAST
-     LIMIT 250`,
+       AND s.embedding IS NOT NULL
+       ${modalityClause}
+       AND (s.embedding <=> $1::${VECTOR_SQL_TYPE}) < $2
+     ORDER BY dist
+     LIMIT 80`,
     params
   );
   return res.rows;
@@ -247,6 +298,15 @@ async function nameFallback(
 ): Promise<SearchHit[]> {
   const params: unknown[] = [];
   const pathClause = appendPathPrefix(params, pathPrefix);
+  const tokens = queryTokens(query);
+  let nameClause = "";
+  if (tokens.length > 0) {
+    const parts = tokens.map((tok) => {
+      params.push(tok.toLowerCase());
+      return `position($${params.length} in lower(f.path)) > 0`;
+    });
+    nameClause = `AND (${parts.join(" OR ")})`;
+  }
   const res = await db.query<{
     id: string;
     path: string;
@@ -256,12 +316,12 @@ async function nameFallback(
   }>(
     `SELECT f.id, f.path, f.kind, f.size, f.mtime
      FROM files f JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${pathClause}
-     LIMIT 2000`,
+     WHERE d.enabled ${pathClause} ${nameClause}
+     LIMIT 800`,
     params
   );
   const items = res.rows.map((r) => ({
-    name: r.path.replace(/\\/g, "/").split("/").pop() ?? r.path,
+    name: fileName(r.path),
     path: r.path,
     id: Number(r.id),
     kind: r.kind,
@@ -276,7 +336,7 @@ async function nameFallback(
     kind: h.item.kind,
     size: h.item.size,
     mtime: h.item.mtime,
-    score: h.score + (hinted && h.item.kind === hinted ? 0.3 : 0),
+    score: h.score + (hinted && h.item.kind === hinted ? KIND_HINT_BONUS : 0),
     loc: null,
     locEnd: null,
     excerpt: h.item.name,

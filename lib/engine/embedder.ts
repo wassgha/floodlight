@@ -7,12 +7,23 @@ export { VECTOR_DIMS } from "./constants";
 export interface Embedder {
   readonly ready: boolean;
   readonly mock: boolean;
+  /** True only when a vision encoder produced the image vectors. */
+  readonly visual: boolean;
   load(onProgress?: (event: ModelProgress) => void): Promise<void>;
   embedQuery(text: string): Promise<Float32Array>;
   embedText(text: string): Promise<Float32Array>;
   embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array | null>;
   embedAudio(samples: Float32Array, sampleRate: number): Promise<Float32Array | null>;
   embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null>;
+}
+
+/** EmbeddingGemma retrieval prefixes. Queries and documents must not share one. */
+export function queryPrompt(text: string): string {
+  return `task: search result | query: ${text}`;
+}
+
+export function documentPrompt(text: string, title = "none"): string {
+  return `title: ${title} | text: ${text}`;
 }
 
 function l2normalize(vec: Float32Array): Float32Array {
@@ -61,6 +72,7 @@ export function mockEmbedBytes(bytes: Uint8Array, hint = ""): Float32Array {
 export class MockEmbedder implements Embedder {
   ready = true;
   mock = true;
+  visual = false;
   async load(onProgress?: (event: ModelProgress) => void): Promise<void> {
     onProgress?.({
       phase: "model",
@@ -71,10 +83,10 @@ export class MockEmbedder implements Embedder {
     });
   }
   async embedQuery(text: string): Promise<Float32Array> {
-    return mockEmbed(`task: search result | query: ${text}`);
+    return mockEmbed(queryPrompt(text));
   }
   async embedText(text: string): Promise<Float32Array> {
-    return mockEmbed(text);
+    return mockEmbed(documentPrompt(text));
   }
   async embedImageBytes(bytes: Uint8Array, hint?: string): Promise<Float32Array> {
     return mockEmbedBytes(bytes, hint ?? "image");
@@ -113,6 +125,7 @@ function shouldUseMockEmbedder(): boolean {
 export class GemmaEmbedder implements Embedder {
   ready = false;
   mock = false;
+  visual = false;
   private inner: Embedder = new MockEmbedder();
   private loading: Promise<void> | null = null;
   private textModel: unknown = null;
@@ -132,75 +145,131 @@ export class GemmaEmbedder implements Embedder {
     if (shouldUseMockEmbedder()) {
       this.inner = new MockEmbedder();
       this.mock = true;
+      this.visual = false;
       this.ready = true;
       await this.inner.load(onProgress);
       return;
     }
+    let report = true;
     try {
       await configureTransformersEnv();
       const { ModelManager } = await import("weightlift");
       const { transformersModel } = await import("weightlift/transformers");
       const { pipeline } = await import("@huggingface/transformers");
+      const nodeLike = typeof process !== "undefined" && !!process.versions?.node;
+      // Node's transformers build has no "wasm" device (cpu / coreml / webgpu
+      // only). Forcing wasm is what froze the Hub download at ~4% and then
+      // fell back to name embeddings.
+      const nodeDevice = "cpu" as const;
       const models = new ModelManager({
         models: {
           gemma: transformersModel({
             pipeline,
             task: "feature-extraction",
             modelId: MODEL_ID,
-            dtype: { webgpu: MODEL_DTYPE, wasm: "q8" },
+            dtype: {
+              webgpu: MODEL_DTYPE,
+              wasm: MODEL_DTYPE,
+              cpu: MODEL_DTYPE,
+              coreml: MODEL_DTYPE,
+            } as { webgpu?: unknown; wasm?: unknown; cpu?: unknown; coreml?: unknown },
+            ...(nodeLike
+              ? {
+                  webgpuFallback: false,
+                  devicePolicy: {
+                    forceWasm: true,
+                    pickDevice: async () => nodeDevice as unknown as "wasm",
+                    preferWasm() {},
+                  },
+                }
+              : {}),
           }),
         },
       });
+      let lastLog = -1;
+      let peakPercent = 0;
       models.subscribe((snap) => {
+        if (!report) return;
         const rec = snap.models.gemma;
         if (!rec) return;
         const files = rec.files ?? {};
         const loaded = rec.loadedBytes ?? 0;
         const total = rec.totalBytes ?? 0;
         let file: string | null = null;
+        let downloading = false;
+        let unknownTotal = rec.indeterminate === true || rec.percent == null;
         for (const [name, f] of Object.entries(files)) {
-          if (f.status === "downloading") file = name;
+          if (f.status === "downloading") {
+            file = name;
+            downloading = true;
+            if (f.total == null || f.total <= 0) unknownTotal = true;
+          }
         }
-        const percent =
+        const rawPercent =
           rec.status === "ready"
             ? 100
             : rec.percent != null
-              ? Math.min(99, Math.round(rec.percent * 100))
+              ? Math.round(rec.percent * 100)
               : total > 0
-                ? Math.min(99, Math.round((loaded / total) * 100))
-                : 0;
+                ? Math.round((loaded / total) * 100)
+                : peakPercent;
+        // Weightlift resets percent when the next shard is discovered; keep
+        // the bar monotonic so the sidebar does not bounce 96% → 0% → 96%.
+        if (rec.status === "ready") peakPercent = 100;
+        else peakPercent = Math.max(peakPercent, Math.min(99, rawPercent));
+        const percent = rec.status === "ready" ? 100 : peakPercent;
+        const compiling = rec.status === "loading" && !downloading && percent >= 90;
+        const bucket = Math.floor(percent / 5);
+        if (rec.status === "error" || bucket !== lastLog) {
+          lastLog = bucket;
+          console.log("[floodlight] model", {
+            percent,
+            file,
+            status: rec.status,
+            loaded,
+            total,
+            indeterminate: unknownTotal && !compiling,
+          });
+        }
         onProgress?.({
           phase: "model",
           percent,
-          file,
+          file: compiling ? null : file,
           status:
             rec.status === "ready"
               ? "ready"
               : rec.status === "error"
                 ? "error"
-                : "downloading",
+                : compiling
+                  ? "loading"
+                  : "downloading",
           error: rec.error ? String(rec.error) : undefined,
-          visual: rec.status === "ready",
+          visual: false,
+          indeterminate: rec.status !== "ready" && !compiling && unknownTotal,
         });
       });
       this.textModel = await models.load("gemma");
+      report = false;
       this.inner = this;
       this.mock = false;
+      this.visual = false;
       this.ready = true;
       onProgress?.({
         phase: "model",
         percent: 100,
         file: null,
         status: "ready",
-        visual: true,
+        visual: false,
       });
     } catch (err) {
+      report = false;
       console.warn(
         "EmbeddingGemma 2 unavailable; using on-device name embeddings.",
         err
       );
       this.inner = new MockEmbedder();
       this.mock = true;
+      this.visual = false;
       this.ready = true;
       await this.inner.load(onProgress);
     }
@@ -222,13 +291,13 @@ export class GemmaEmbedder implements Embedder {
   async embedQuery(text: string): Promise<Float32Array> {
     await this.load();
     if (this.mock) return this.inner.embedQuery(text);
-    return this.runText(`task: search result | query: ${text}`);
+    return this.runText(queryPrompt(text));
   }
 
   async embedText(text: string): Promise<Float32Array> {
     await this.load();
     if (this.mock) return this.inner.embedText(text);
-    return this.runText(text);
+    return this.runText(documentPrompt(text));
   }
 
   async embedImageBytes(
@@ -243,25 +312,26 @@ export class GemmaEmbedder implements Embedder {
       copy.set(bytes);
       const blob = new Blob([copy.buffer]);
       const img = await RawImage.fromBlob(blob);
-      const vec = await this.runText(`image:${hint ?? ""}:${img.width}x${img.height}`);
-      // Prefer a real vision forward pass when the model exposes it.
-      const pipe = this.textModel as { processor?: unknown } | ((...a: unknown[]) => unknown);
+      const pipe = this.textModel as ((input: unknown, opts?: object) => Promise<unknown>) | null;
       if (typeof pipe === "function") {
         try {
-          const out = await (pipe as (i: unknown, o?: object) => Promise<unknown>)(img, {
+          const out = await pipe(img, {
             pooling: "mean",
             normalize: true,
           });
           const data = extractTensor(out);
-          if (data) return data;
+          if (data) {
+            this.visual = true;
+            return data;
+          }
         } catch {
-          // Vision encoder not loaded for this dtype; keep text-side fallback.
+          // Text-only ONNX build: do not store a dummy `image:WxH` vector.
         }
       }
-      return vec;
     } catch {
-      return mockEmbedBytes(bytes, hint ?? "image");
+      // Bytes were not a decodeable image.
     }
+    return null;
   }
 
   async embedAudio(
@@ -270,11 +340,7 @@ export class GemmaEmbedder implements Embedder {
   ): Promise<Float32Array | null> {
     await this.load();
     if (this.mock) return this.inner.embedAudio(samples, sampleRate);
-    const bytes = new Uint8Array(Math.min(samples.length, 4096));
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.abs(samples[i] * 127) & 0xff;
-    }
-    return mockEmbedBytes(bytes, `audio:${sampleRate}`);
+    return null;
   }
 
   async embedVideoFrames(frames: Uint8Array[]): Promise<Float32Array | null> {
@@ -318,16 +384,32 @@ async function configureTransformersEnv(): Promise<void> {
   try {
     const { env } = await import("@huggingface/transformers");
     env.allowRemoteModels = true;
-    try {
-      env.allowLocalModels = false;
-    } catch {
-      // Older transformers.js builds omit this flag.
-    }
-    const cacheOk = await indexedDbAvailable();
-    try {
-      env.useBrowserCache = cacheOk;
-    } catch {
-      // Cache probe failed; continue without IndexedDB weights.
+    const nodeLike = typeof process !== "undefined" && !!process.versions?.node;
+    if (nodeLike) {
+      // Electron's utilityProcess exposes a broken Cache API; Hub downloads
+      // stall after the first small files (~4%) if we use it. Write weights
+      // to the app data dir instead.
+      env.useBrowserCache = false;
+      env.useFSCache = true;
+      env.allowLocalModels = true;
+      try {
+        const { modelsDir } = await import("./paths");
+        env.cacheDir = modelsDir();
+      } catch {
+        // Keep the library default cache dir.
+      }
+    } else {
+      try {
+        env.allowLocalModels = false;
+      } catch {
+        // Older transformers.js builds omit this flag.
+      }
+      const cacheOk = await indexedDbAvailable();
+      try {
+        env.useBrowserCache = cacheOk;
+      } catch {
+        // Cache probe failed; continue without IndexedDB weights.
+      }
     }
   } catch {
     // transformers.js env is optional until the pipeline import.

@@ -50,6 +50,24 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
   hideSearch: () => {
     ipcRenderer.send("search:hide");
   },
+  showSearch: () => {
+    ipcRenderer.send("search:show");
+  },
+  openSettings: () => {
+    ipcRenderer.send("window:settings");
+  },
+  openOnboard: () => {
+    ipcRenderer.send("window:onboard");
+  },
+  finishOnboard: () => {
+    ipcRenderer.send("window:onboard-done");
+  },
+  showMain: () => {
+    ipcRenderer.send("window:show-main");
+  },
+  closeWindow: () => {
+    ipcRenderer.send("window:close-self");
+  },
   revealInMain: (path: string) => {
     ipcRenderer.send("search:reveal-main", path);
   },

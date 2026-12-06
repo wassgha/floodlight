@@ -26,7 +26,13 @@ export function useIndexStatus(): EngineStatus {
     async function refresh() {
       try {
         const next = await indexClient.status();
-        if (!cancelled) setStatus(next);
+        if (cancelled) return;
+        setStatus((s) => {
+          const inflight =
+            s.model.status === "downloading" || s.model.status === "loading";
+          const polledIdle = next.model.status === "idle";
+          return inflight && polledIdle ? { ...next, model: s.model } : next;
+        });
       } catch {
         // Worker/IPC may not be ready yet.
       }

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openEngineDb } from "../lib/engine/db";
 import { addDrive, listDrives, removeDrive, setDriveEnabled } from "../lib/engine/drives";
-import { MockEmbedder, mockEmbed } from "../lib/engine/embedder";
+import { MockEmbedder, mockEmbed, queryPrompt } from "../lib/engine/embedder";
 import { decodeWav } from "../lib/engine/extract";
 import { Indexer } from "../lib/engine/indexer";
 import { listIndexedFolder } from "../lib/engine/list-path";
@@ -109,6 +109,14 @@ async function main() {
   const indexer = new Indexer(db2, { adapter, embedder });
   await indexer.run(drive.id);
 
+  const stale = await openEngineDb({ mode: "memory" });
+  const temp = await addDrive(stale, root, { label: "Gone" });
+  const goneId = temp.id;
+  await removeDrive(stale, goneId);
+  const goneIndexer = new Indexer(stale, { adapter, embedder });
+  await goneIndexer.run(goneId);
+  await stale.close();
+
   const files = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM files");
   assert(Number(files.rows[0].n) >= 4, `indexed files, got ${files.rows[0].n}`);
   const segs = await db2.query<{ n: string }>("SELECT count(*)::text AS n FROM segments");
@@ -117,12 +125,12 @@ async function main() {
   const invoiceHits = await hybridSearch(db2, embedder, { query: "invoice 2024", limit: 10 });
   assert(invoiceHits.length >= 1, "invoice search");
   assert(
-    invoiceHits.some((h) => /invoice/i.test(h.name) || /invoice/i.test(h.path)),
-    "invoice in results"
+    /invoice/i.test(invoiceHits[0].name) || /invoice/i.test(invoiceHits[0].path),
+    "invoice ranks first"
   );
 
   const sunset = await hybridSearch(db2, embedder, { query: "sunset", limit: 5 });
-  assert(sunset.some((h) => h.name.includes("sunset")), "name fallback/embed sunset");
+  assert(sunset.length >= 1 && sunset[0].name.includes("sunset"), "sunset ranks first");
 
   const shot = await hybridSearch(db2, embedder, { query: "screenshot of the desk", limit: 5 });
   assert(shot.length >= 1, "screenshot hint returns something");
@@ -144,7 +152,7 @@ async function main() {
     "indexed listing includes child folder"
   );
 
-  const qvec = mockEmbed("task: search result | query: invoice");
+  const qvec = mockEmbed(queryPrompt("invoice"));
   assert(qvec.length === 768, "768-d");
   let n = 0;
   for (let i = 0; i < qvec.length; i++) n += qvec[i] * qvec[i];

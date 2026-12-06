@@ -4,7 +4,26 @@ import type { DriveProgress } from "@/lib/engine/types";
 
 export function isLiveIndex(drive: DriveProgress | null | undefined): drive is DriveProgress {
   if (!drive) return false;
-  return drive.state === "indexing" || drive.state === "crawling" || drive.state === "paused";
+  return (
+    drive.state === "indexing" ||
+    drive.state === "crawling" ||
+    drive.state === "paused" ||
+    drive.state === "waiting"
+  );
+}
+
+export function isModelDownloading(status: {
+  model?: { status?: string; percent?: number };
+  filesPending?: number;
+}): boolean {
+  const model = status.model;
+  if (!model) return false;
+  if (model.status === "error" || model.status === "ready") return false;
+  return (
+    model.status === "downloading" ||
+    model.status === "loading" ||
+    (model.status === "idle" && (model.percent ?? 0) === 0 && (status.filesPending ?? 0) > 0)
+  );
 }
 
 export function driveProgressForPath(
@@ -28,7 +47,10 @@ export function IndexRing({
   size?: number;
   className?: string;
 }) {
-  const crawling = state === "crawling" || (total <= 0 && state === "indexing");
+  const crawling =
+    state === "crawling" ||
+    state === "waiting" ||
+    (total <= 0 && state === "indexing");
   const pct = total > 0 ? Math.min(1, Math.max(0, done / total)) : crawling ? 0.28 : 0;
   const stroke = size >= 24 ? 2.5 : size >= 20 ? 2.25 : 2;
   const r = (size - stroke) / 2;
@@ -76,11 +98,24 @@ export function IndexRing({
 
 export function DriveIndexRing({
   progress,
+  waiting = false,
   size = 16,
 }: {
   progress: DriveProgress | null;
+  waiting?: boolean;
   size?: number;
 }) {
+  if (waiting && (!progress || progress.state === "idle" || progress.state === "waiting")) {
+    return (
+      <IndexRing
+        done={0}
+        total={0}
+        state="waiting"
+        size={size}
+        className="shrink-0"
+      />
+    );
+  }
   if (!isLiveIndex(progress)) return null;
   return (
     <IndexRing

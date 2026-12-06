@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, CornerDownLeft, Search, X } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import FilePreview from "./FilePreview";
@@ -13,37 +13,21 @@ import { formatTime } from "@/lib/search/format";
 import { trackEvent } from "@/lib/telemetry";
 import type { ModelProgress, SearchHit } from "@/lib/engine/types";
 import type { FileEntry } from "@/lib/files/types";
-import type { FileKind } from "@/lib/index/types";
 import type { Translate } from "@/lib/i18n";
 import { modifierSymbol } from "@/lib/keyboard";
 
-const GROUP_ORDER: FileKind[] = [
-  "video",
-  "screenshot",
-  "image",
-  "pdf",
-  "doc",
-  "audio",
-  "other",
-];
-
-const GROUP_KEY: Record<string, "search.group.video" | "search.group.screenshots" | "search.group.images" | "search.group.pdfs" | "search.group.documents" | "search.group.audio" | "search.group.other"> = {
-  video: "search.group.video",
-  screenshot: "search.group.screenshots",
-  image: "search.group.images",
-  pdf: "search.group.pdfs",
-  doc: "search.group.documents",
-  audio: "search.group.audio",
-};
+const EMPTY_ITEMS: FileEntry[] = [];
 
 function searchHint(model: ModelProgress, t: Translate): string {
   if (model.visual) return t("search.hintReady");
-  if (model.status === "ready") return t("search.hintName");
-  return t("search.hint");
+  if (model.status === "downloading" || model.status === "loading") {
+    return t("search.hint");
+  }
+  return t("search.hintText");
 }
 
 export default function SearchPalette({
-  items = [],
+  items = EMPTY_ITEMS,
   overlay = false,
   autoFocus = false,
   folderPath = null,
@@ -70,8 +54,13 @@ export default function SearchPalette({
   const [ignoredFolder, setIgnoredFolder] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
+  const itemsRef = useRef(items);
   const pathPrefix = folderPath && ignoredFolder !== folderPath ? folderPath : null;
   const scopeLabel = pathPrefix ? folderLabel || folderPath : null;
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -96,8 +85,9 @@ export default function SearchPalette({
           next = [];
         }
         if (id !== requestId.current) return;
-        if (next.length === 0 && items.length > 0 && pathPrefix) {
-          next = rankMatches(items, trimmed, 40).map((h) => ({
+        const listed = itemsRef.current;
+        if (next.length === 0 && listed.length > 0 && pathPrefix) {
+          next = rankMatches(listed, trimmed, 40).map((h) => ({
             fileId: 0,
             path: h.item.path,
             name: h.item.name,
@@ -115,33 +105,15 @@ export default function SearchPalette({
         }
         setHits(next);
         setSearching(false);
-        setActive(0);
+        setActive((i) => Math.min(i, Math.max(0, next.length - 1)));
         trackEvent("search_performed", { results: next.length });
       })();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [query, items, pathPrefix]);
+  }, [query, pathPrefix]);
 
-  const groups = useMemo(() => {
-    const map = new Map<FileKind, SearchHit[]>();
-    for (const hit of hits) {
-      const key = GROUP_ORDER.includes(hit.kind) ? hit.kind : "other";
-      const list = map.get(key) ?? [];
-      list.push(hit);
-      map.set(key, list);
-    }
-    const preferred = hits[0]?.kind;
-    const order =
-      preferred && GROUP_ORDER.includes(preferred)
-        ? [preferred, ...GROUP_ORDER.filter((k) => k !== preferred)]
-        : GROUP_ORDER;
-    return order.filter((k) => map.has(k)).map((k) => ({
-      kind: k,
-      hits: map.get(k)!,
-    }));
-  }, [hits]);
-  const flat = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
-  const current = flat[active] ?? hits[active];
+  const flat = hits;
+  const current = hits[active];
 
   function submit(openAt = false) {
     if (!current) return;
@@ -208,7 +180,10 @@ export default function SearchPalette({
         {scopeLabel ? (
           <button
             type="button"
-            onClick={() => setIgnoredFolder(folderPath)}
+            onClick={() => {
+              setIgnoredFolder(folderPath);
+              setActive(0);
+            }}
             title={t("search.clearFolder")}
             className={`mr-1 flex max-w-[10rem] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
               overlay
@@ -249,75 +224,63 @@ export default function SearchPalette({
               {t("search.noResults")}
             </p>
           ) : (
-            groups.map((group) => (
-              <div key={group.kind}>
-                <p
-                  className={`px-4 pt-3 pb-1 text-[10px] font-medium tracking-wide uppercase ${
-                    overlay ? "text-white/35" : "text-zinc-400"
-                  }`}
-                >
-                  {t(GROUP_KEY[group.kind] ?? "search.group.other")}
-                </p>
-                <ul role="listbox" aria-label={t("common.search")}>
-                  {group.hits.map((hit) => {
-                    const i = flat.indexOf(hit);
-                    const selected = i === active;
-                    return (
-                      <li key={`${hit.path}:${hit.loc ?? ""}:${i}`}>
-                        <button
-                          type="button"
-                          role="option"
-                          data-testid="search-hit"
-                          data-path={hit.path}
-                          aria-selected={selected}
-                          onMouseEnter={() => setActive(i)}
-                          onClick={() => onOpen(hit, hit.loc)}
-                          className={`flex w-full items-center gap-3 px-4 py-2.5 text-left ${
-                            selected
-                              ? overlay
-                                ? "bg-white/10"
-                                : "bg-zinc-100 dark:bg-zinc-800"
-                              : overlay
-                                ? "hover:bg-white/5"
-                                : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+            <ul role="listbox" aria-label={t("common.search")}>
+              {hits.map((hit, i) => {
+                const selected = i === active;
+                return (
+                  <li key={`${hit.path}:${hit.loc ?? ""}:${i}`}>
+                    <button
+                      type="button"
+                      role="option"
+                      data-testid="search-hit"
+                      data-path={hit.path}
+                      aria-selected={selected}
+                      onMouseEnter={() => setActive(i)}
+                      onClick={() => onOpen(hit, hit.loc)}
+                      className={`flex w-full items-center gap-3 px-4 py-2.5 text-left ${
+                        selected
+                          ? overlay
+                            ? "bg-white/10"
+                            : "bg-zinc-100 dark:bg-zinc-800"
+                          : overlay
+                            ? "hover:bg-white/5"
+                            : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      <FilePreview
+                        path={hit.path}
+                        kind={hit.kind}
+                        size={18}
+                        className="h-9 w-9 shrink-0 rounded-md object-cover"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block truncate text-[13px] font-medium ${
+                            overlay ? "text-white" : "text-zinc-800 dark:text-zinc-100"
                           }`}
                         >
-                          <FilePreview
-                            path={hit.path}
-                            kind={hit.kind}
-                            size={18}
-                            className="h-9 w-9 shrink-0 rounded-md object-cover"
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span
-                              className={`block truncate text-[13px] font-medium ${
-                                overlay ? "text-white" : "text-zinc-800 dark:text-zinc-100"
-                              }`}
-                            >
-                              {hit.name}
-                            </span>
-                            <span
-                              className={`block truncate text-[11px] ${
-                                overlay ? "text-white/40" : "text-zinc-400 dark:text-zinc-500"
-                              }`}
-                            >
-                              {hit.matchLabel ?? hit.path}
-                            </span>
-                          </span>
-                          <span
-                            className={`shrink-0 text-[11px] ${
-                              overlay ? "text-white/35" : "text-zinc-400 dark:text-zinc-500"
-                            }`}
-                          >
-                            {t(kindLabelKey(hit.kind))}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))
+                          {hit.name}
+                        </span>
+                        <span
+                          className={`block truncate text-[11px] ${
+                            overlay ? "text-white/40" : "text-zinc-400 dark:text-zinc-500"
+                          }`}
+                        >
+                          {hit.matchLabel ?? hit.path}
+                        </span>
+                      </span>
+                      <span
+                        className={`shrink-0 text-[11px] ${
+                          overlay ? "text-white/35" : "text-zinc-400 dark:text-zinc-500"
+                        }`}
+                      >
+                        {t(kindLabelKey(hit.kind))}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
 

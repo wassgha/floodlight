@@ -41,7 +41,7 @@ interface AppState {
   needsGrant: boolean;
   setView: (view: ViewMode) => void;
   setSearchOpen: (open: boolean) => void;
-  boot: () => Promise<void>;
+  boot: (opts?: { openFolder?: boolean }) => Promise<void>;
   openPath: (path: string, name?: string) => Promise<void>;
   pickFolder: () => Promise<void>;
   goUp: () => Promise<void>;
@@ -68,7 +68,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setView: (view) => set({ view }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
 
-  boot: async () => {
+  boot: async (opts) => {
     if (!sessionStarted) {
       sessionStarted = true;
       startSessionReporting();
@@ -83,6 +83,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     set({ ready: true, recents, locations });
+    // Don't open a folder until onboarding finishes — otherwise the wizard
+    // never appears (`onboardingNeeded && !store.path`).
+    if (opts?.openFolder === false) return;
     // Desktop can restore a special folder. On web, recents have no File
     // handles after refresh — leave the pane empty so search stays global.
     if (source?.kind === "desktop") {
