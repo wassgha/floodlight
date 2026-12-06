@@ -423,7 +423,7 @@ export default function FileBrowser() {
           </div>
 
           {showGrantBar ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:bg-red-950/35 dark:text-red-200">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-red-900/15 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:border-red-800/40 dark:bg-red-950/35 dark:text-red-200">
               <span role="status">{t(store.error ?? "files.grantAccess")}</span>
               <button type="button" onClick={retryAccess}
                 className="rounded-md bg-red-100 px-2.5 py-1 font-medium hover:bg-red-200 dark:bg-red-900/60 dark:hover:bg-red-900">

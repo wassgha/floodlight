@@ -86,7 +86,7 @@ export const en = {
   "files.webPrompt":
     "Choose a folder to browse it here, or download the desktop app to search your whole disk.",
   "files.chooseFolder": "Choose folder",
-  "files.grantAccess": "Choose this folder again to preview and open files.",
+  "files.grantAccess": "Grant access again to preview and open files.",
   "files.forward": "Forward",
   "files.path": "Folder path",
   "files.name": "Name",
