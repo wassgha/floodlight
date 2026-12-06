@@ -249,14 +249,25 @@ export class EngineHost {
         totals.total += count.total;
       }
       const live = this.driveProgress.get(d.id);
-      if (live && d.enabled) {
+      const liveActive = Boolean(
+        live &&
+          d.enabled &&
+          (live.state === "crawling" || live.state === "indexing" || live.state === "paused")
+      );
+      if (liveActive && live) {
         progress.push({ ...live, path: d.path, label: d.label, enabled: d.enabled });
         continue;
       }
       const done = count?.done ?? 0;
       const total = count?.total ?? 0;
-      const waiting = d.enabled && (count?.retryable ?? 0) > 0 &&
-        ["idle", "loading", "downloading"].includes(this.model.status);
+      const retryable = count?.retryable ?? 0;
+      const indexBusy = this.indexing != null || this.queuedIndex.size > 0;
+      const queued = live?.state === "waiting";
+      const modelPrep = ["idle", "loading", "downloading"].includes(this.model.status);
+      const waiting =
+        d.enabled &&
+        ((retryable > 0 && modelPrep) ||
+          ((indexBusy || queued) && (retryable > 0 || total === 0) && done < (total || 1)));
       progress.push({
         driveId: d.id,
         enabled: d.enabled,
@@ -303,6 +314,7 @@ export class EngineHost {
   async addDrive(path: string, options: { label?: string; special?: DriveSpecial } = {}) {
     await this.open();
     const drive = await addDrive(this.db!, path, options);
+    this.markDriveWaiting(drive);
     await this.syncWatchedFolders();
     this.emitStatus();
     return drive;
@@ -371,6 +383,38 @@ export class EngineHost {
     this.emit({ phase: "status", paused: this.paused, onBattery: this.options.isOnBattery?.() ?? false });
   }
 
+  private markDriveWaiting(drive: { id: number; label: string; path: string; enabled: boolean }): void {
+    const prev = this.driveProgress.get(drive.id);
+    if (
+      prev &&
+      (prev.state === "indexing" || prev.state === "crawling" || prev.state === "done")
+    ) {
+      return;
+    }
+    this.driveProgress.set(drive.id, {
+      driveId: drive.id,
+      enabled: drive.enabled,
+      label: drive.label,
+      path: drive.path,
+      done: prev?.done ?? 0,
+      total: prev?.total ?? 0,
+      etaSec: null,
+      fileName: null,
+      state: "waiting",
+    });
+    this.emit({
+      phase: "index",
+      mountId: drive.id,
+      label: drive.label,
+      path: drive.path,
+      done: prev?.done ?? 0,
+      total: prev?.total ?? 0,
+      etaSec: null,
+      fileName: null,
+      state: "waiting",
+    });
+  }
+
   async search(options: SearchOptions): Promise<SearchHit[]> {
     await this.open();
     return hybridSearch(this.db!, this.embedder, options);
@@ -388,9 +432,8 @@ export class EngineHost {
   }): Promise<EngineStatus> {
     await this.open();
     for (const d of input.drives) {
-      await addDrive(this.db!, d.path, { label: d.label, special: d.special ?? null });
+      await this.addDrive(d.path, { label: d.label, special: d.special ?? null });
     }
-    await this.syncWatchedFolders();
     await setMeta(this.db!, "onboarded", "1");
     await setMeta(this.db!, "launch_at_login", input.launchAtLogin ? "1" : "0");
     await setMeta(this.db!, "index_on_battery", input.indexOnBattery ? "1" : "0");

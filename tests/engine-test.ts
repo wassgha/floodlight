@@ -11,6 +11,7 @@ import { listIndexedFolder } from "../lib/engine/list-path";
 import { hybridSearch, hintKind, isInvoiceLike } from "../lib/engine/search";
 import { createFileMapAdapter, createNodeAdapter } from "../lib/engine/fs-access";
 import { classifyKind, isMpegTs, isScreenshotName } from "../lib/files/kinds";
+import type { EngineEvent } from "../lib/engine/types";
 
 process.env.FLOODLIGHT_EMBED = "0";
 
@@ -116,6 +117,61 @@ async function testIndexStatusDuringModelLoad() {
   }
 }
 
+async function testQueuedDriveShowsWaiting() {
+  const rootA = join(tmpdir(), `floodlight-queue-a-${Date.now()}`);
+  const rootB = join(tmpdir(), `floodlight-queue-b-${Date.now()}`);
+  mkdirSync(rootA, { recursive: true });
+  mkdirSync(rootB, { recursive: true });
+  writeFileSync(join(rootA, "alpha.txt"), "alpha");
+  writeFileSync(join(rootB, "bravo.txt"), "bravo");
+  const db = await openEngineDb({ mode: "memory" });
+  try {
+    const driveA = await addDrive(db, rootA, { label: "Alpha" });
+    const driveB = await addDrive(db, rootB, { label: "Bravo" });
+    const events: EngineEvent[] = [];
+    const indexer = new Indexer(db, {
+      adapter: await createNodeAdapter(),
+      embedder: new MockEmbedder(),
+      onEvent: (event) => events.push(event),
+    });
+    await indexer.run();
+    const firstB = events.find((event) => event.phase === "index" && event.mountId === driveB.id);
+    assert(firstB?.phase === "index" && firstB.state === "waiting", "queued drive emits waiting first");
+    const aDoneAt = events.findIndex(
+      (event) => event.phase === "index" && event.mountId === driveA.id && event.state === "done"
+    );
+    const bWaitAt = events.findIndex(
+      (event) => event.phase === "index" && event.mountId === driveB.id && event.state === "waiting"
+    );
+    const bCrawlAt = events.findIndex(
+      (event) => event.phase === "index" && event.mountId === driveB.id && event.state === "crawling"
+    );
+    assert(bWaitAt >= 0 && aDoneAt >= 0 && bWaitAt < aDoneAt, "second drive waits while the first indexes");
+    assert(bCrawlAt > aDoneAt, "second drive crawls after the first finishes");
+  } finally {
+    rmSync(rootA, { recursive: true, force: true });
+    rmSync(rootB, { recursive: true, force: true });
+    await db.close();
+  }
+
+  const host = new EngineHost({ mode: "memory", embedder: new MockEmbedder() });
+  try {
+    const first = await host.addDrive("/queued/First", { label: "First" });
+    const second = await host.addDrive("/queued/Second", { label: "Second" });
+    const status = await host.status();
+    assert(
+      status.drives.find((d) => d.driveId === first.id)?.state === "waiting",
+      "added folder shows a waiting ring"
+    );
+    assert(
+      status.drives.find((d) => d.driveId === second.id)?.state === "waiting",
+      "second added folder shows a waiting ring"
+    );
+  } finally {
+    await host.close();
+  }
+}
+
 async function testVideoDecoderAdapter() {
   const root = "Videos";
   const path = `${root}/capture.mov`;
@@ -213,6 +269,7 @@ async function testModalityRanking() {
 
 async function main() {
   await testIndexStatusDuringModelLoad();
+  await testQueuedDriveShowsWaiting();
   await testVideoDecoderAdapter();
   await testModalityRanking();
   const db = await openEngineDb({ mode: "memory" });
