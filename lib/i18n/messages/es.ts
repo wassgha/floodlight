@@ -161,6 +161,7 @@ export const es: Record<MessageKey, string> = {
   "onboard.mcpConfig": "Añade esta entrada a {file} y reinicia el cliente.",
   "onboard.mcpCopy": "Copiar configuración",
   "onboard.mcpCopied": "Copiado",
+  "onboard.mcpSend": "Envía el mensaje preparado en {client} para completar la configuración.",
   "onboard.mcpError": "No se pudo preparar la conexión. Elige un cliente para reintentar.",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

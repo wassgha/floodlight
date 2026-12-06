@@ -157,6 +157,7 @@ export const zhCN: Record<MessageKey, string> = {
   "onboard.mcpConfig": "将此条目合并到 {file}，然后重启客户端。",
   "onboard.mcpCopy": "复制配置",
   "onboard.mcpCopied": "已复制",
+  "onboard.mcpSend": "在 {client} 中发送准备好的提示以完成设置。",
   "onboard.mcpError": "无法准备连接。请选择客户端重试。",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

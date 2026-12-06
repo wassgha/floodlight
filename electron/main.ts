@@ -630,6 +630,21 @@ if (!gotLock) {
   });
   ipcMain.on("window:settings", () => showSettingsWindow());
   ipcMain.on("window:onboard", () => showOnboardWindow());
+  ipcMain.handle("onboard:open-mcp-agent", async (event, client: unknown) => {
+    if (event.sender !== onboardWindow?.webContents || (client !== "codex" && client !== "claude")) {
+      throw new Error("Invalid MCP setup request");
+    }
+    const launch = await desktopMcpConfig();
+    const target = client === "codex" ? "Codex's user MCP configuration" : "the local Claude Desktop MCP configuration (claude_desktop_config.json)";
+    const prompt = [
+      `Please configure Floodlight as a local stdio MCP server in ${target}.`,
+      "Add or update only the server named floodlight, preserving other settings. Use this exact launch configuration:",
+      JSON.stringify(launch),
+      "Verify the configuration and, if available, call Floodlight's status tool. Tell me if a client restart is needed.",
+    ].join("\n");
+    const base = client === "codex" ? "codex://new?prompt=" : "claude://code/new?q=";
+    await shell.openExternal(base + encodeURIComponent(prompt));
+  });
   ipcMain.handle("onboard:mcp-config", (event) => {
     if (event.sender !== onboardWindow?.webContents) throw new Error("Expected onboarding window");
     return desktopMcpConfig();

@@ -157,6 +157,7 @@ export const ko: Record<MessageKey, string> = {
   "onboard.mcpConfig": "이 항목을 {file}에 추가하고 클라이언트를 다시 시작하세요.",
   "onboard.mcpCopy": "설정 복사",
   "onboard.mcpCopied": "복사됨",
+  "onboard.mcpSend": "{client}에서 준비된 메시지를 보내 설정을 완료하세요.",
   "onboard.mcpError": "연결을 준비하지 못했습니다. 클라이언트를 다시 선택하세요.",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

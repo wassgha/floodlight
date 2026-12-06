@@ -157,6 +157,7 @@ export const zhTW: Record<MessageKey, string> = {
   "onboard.mcpConfig": "將此項目加入 {file}，然後重新啟動用戶端。",
   "onboard.mcpCopy": "複製設定",
   "onboard.mcpCopied": "已複製",
+  "onboard.mcpSend": "在 {client} 中送出準備好的提示以完成設定。",
   "onboard.mcpError": "無法準備連線。請重新選擇用戶端。",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

@@ -155,6 +155,7 @@ export const en = {
   "onboard.mcpConfig": "Merge this entry into {file}, then restart your client.",
   "onboard.mcpCopy": "Copy configuration",
   "onboard.mcpCopied": "Copied",
+  "onboard.mcpSend": "Send the prepared prompt in {client} to finish setup.",
   "onboard.mcpError": "Could not prepare the connection. Choose a client to retry.",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

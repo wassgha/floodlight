@@ -157,6 +157,7 @@ export const ja: Record<MessageKey, string> = {
   "onboard.mcpConfig": "この項目を {file} に追加してクライアントを再起動してください。",
   "onboard.mcpCopy": "設定をコピー",
   "onboard.mcpCopied": "コピーしました",
+  "onboard.mcpSend": "{client} で用意されたメッセージを送信し、設定を完了してください。",
   "onboard.mcpError": "接続を準備できませんでした。クライアントを選び直してください。",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",

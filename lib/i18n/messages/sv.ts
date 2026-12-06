@@ -158,6 +158,7 @@ export const sv: Record<MessageKey, string> = {
   "onboard.mcpConfig": "Lägg till posten i {file} och starta om klienten.",
   "onboard.mcpCopy": "Kopiera konfiguration",
   "onboard.mcpCopied": "Kopierat",
+  "onboard.mcpSend": "Skicka det förberedda meddelandet i {client} för att slutföra installationen.",
   "onboard.mcpError": "Anslutningen misslyckades. Välj en klient för att försöka igen.",
   "onboard.continue": "Fortsätt",
   "onboard.doneTitle": "Klart",
