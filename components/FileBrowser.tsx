@@ -479,7 +479,6 @@ export default function FileBrowser() {
           <div className="min-w-0 flex-1">
             <div role="status">
               <p>{t(store.error ?? "files.grantAccess")}</p>
-              {store.accessPath ? <p className="mt-0.5 truncate text-[11px] text-zinc-500" title={store.accessPath}>{store.accessPath}</p> : null}
             </div>
             {store.accessPath ? (
               <button type="button" onClick={() => void store.retryFolderAccess(!isElectron && store.accessPath ? findPreset(store.accessPath.split("/")[0])?.[0] : undefined)}
