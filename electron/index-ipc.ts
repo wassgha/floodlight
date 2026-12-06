@@ -1,6 +1,6 @@
 import { app, ipcMain, powerMonitor, utilityProcess, type UtilityProcess } from "electron";
-import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { join, sep } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
 import { indexDir } from "../lib/engine/paths";
 
 let child: UtilityProcess | null = null;
@@ -17,9 +17,19 @@ function dataDir(): string {
   return dir;
 }
 
+function hostScript(): string {
+  const packed = join(__dirname, "index-host.js");
+  const unpacked = packed.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
+  return existsSync(unpacked) ? unpacked : packed;
+}
+
 function spawnHost(): UtilityProcess {
   if (child && child.pid) return child;
-  const script = join(__dirname, "index-host.js");
+  if (!app.isReady()) {
+    throw new Error("Index host cannot start before Electron is ready");
+  }
+  const script = hostScript();
+  console.log("[floodlight] starting index host", script);
   child = utilityProcess.fork(script, [], {
     serviceName: "floodlight-index",
     stdio: "pipe",
@@ -75,7 +85,6 @@ function invoke(type: string, payload?: unknown): Promise<unknown> {
 }
 
 export function registerIndexIpc(): void {
-  spawnHost();
   ipcMain.handle("index:invoke", async (_event, type: unknown, payload: unknown) => {
     if (typeof type !== "string") throw new Error("Missing index message type");
     if (type === "setPrefs" && payload && typeof payload === "object") {
@@ -103,4 +112,9 @@ export function registerIndexIpc(): void {
       return false;
     }
   });
+}
+
+/** Call from `app.whenReady()` — `utilityProcess.fork` is not valid before that. */
+export function startIndexHost(): void {
+  spawnHost();
 }

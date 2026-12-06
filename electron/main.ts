@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { registerFsIpc } from "./fs";
-import { registerIndexIpc } from "./index-ipc";
+import { registerIndexIpc, startIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -158,12 +158,33 @@ let searchWindow: BrowserWindow | null = null;
 
 function loadRenderer(win: BrowserWindow, path: string): void {
   if (isDev) {
-    const url = new URL(path, DEV_SERVER_URL);
-    void win.loadURL(url.toString());
+    const url = new URL(path, DEV_SERVER_URL).toString();
+    console.log("[floodlight] loading", url);
+    void win.loadURL(url);
     return;
   }
   const appPath = path === "/" ? "/" : path.endsWith("/") ? path : `${path}/`;
-  void win.loadURL(`app://localhost${appPath}`);
+  const url = `app://localhost${appPath}`;
+  console.log("[floodlight] loading", url);
+  void win.loadURL(url);
+}
+
+/** next dev sets COOP/COEP for the web app; those headers stall Electron's window. */
+function stripDevIsolationHeaders(): void {
+  if (!isDev) return;
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...(details.responseHeaders ?? {}) };
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (
+        lower === "cross-origin-opener-policy" ||
+        lower === "cross-origin-embedder-policy"
+      ) {
+        delete headers[key];
+      }
+    }
+    callback({ responseHeaders: headers });
+  });
 }
 
 function attachNavigationGuards(win: BrowserWindow): void {
@@ -229,7 +250,9 @@ function createMainWindow(): BrowserWindow {
     minHeight: MIN_SIZE.height,
     backgroundColor: "#fafafa",
     title: "Floodlight",
-    show: false,
+    // Show immediately. Waiting on ready-to-show hid the window entirely when
+    // the first paint never came (COOP/COEP on next dev, slow index host).
+    show: true,
     ...(isMac
       ? {
           titleBarStyle: "hidden" as const,
@@ -248,7 +271,9 @@ function createMainWindow(): BrowserWindow {
   });
   mainWindow = win;
 
-  win.once("ready-to-show", () => win.show());
+  win.webContents.once("did-fail-load", (_event, code, desc, url) => {
+    console.error("[floodlight] renderer failed to load", { code, desc, url });
+  });
   win.webContents.on("did-start-navigation", (event) => {
     if (event.isSameDocument) return;
     readyRenderers.delete(win.webContents);
@@ -351,9 +376,12 @@ function toggleSearchWindow(): void {
 
 let quitting = false;
 
-const gotLock = app.requestSingleInstanceLock();
+// Dev must not share the packaged app's lock — a Gatekeeper-blocked launch or
+// a previous electron:dev can hold it and this process would exit with no window.
+const gotLock = isDev || app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  console.error("[floodlight] another instance is already running; exiting.");
+  app.exit(0);
 } else {
   app.on("second-instance", () => {
     showSearchWindow();
@@ -409,14 +437,23 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    console.log(
+      `[floodlight] ${isDev ? "dev" : "packaged"} v${app.getVersion()} electron ${process.versions.electron}`
+    );
     setDesktopLocale(resolveDesktopLocale(app.getLocale()));
     if (!isDev) {
       await clearCachesIfUpdated();
       registerAppProtocol();
+    } else {
+      stripDevIsolationHeaders();
     }
     buildAppMenu(dispatchMenuCommand);
     createMainWindow();
-    createSearchWindow();
+    try {
+      startIndexHost();
+    } catch (err) {
+      console.error("[floodlight] index host failed to start", err);
+    }
     const registered = globalShortcut.register(SEARCH_SHORTCUT, () => {
       toggleSearchWindow();
     });
