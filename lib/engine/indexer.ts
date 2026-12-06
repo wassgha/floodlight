@@ -38,15 +38,21 @@ export class Indexer {
   }
 
   async run(driveId?: number, retryFailures = true): Promise<void> {
-    const drives = (await listDrives(this.db)).filter((d) => d.enabled);
+    const processed = new Set<number>();
     const want = driveId == null ? null : Number(driveId);
-    const selected =
-      want != null && Number.isFinite(want)
-        ? drives.filter((d) => d.id === want)
-        : drives;
-    for (const drive of selected) {
-      if (this.options.isCancelled?.()) return;
-      await this.runDrive(drive.id, drive.path, drive.label, retryFailures);
+    const single = want != null && Number.isFinite(want);
+    while (!this.options.isCancelled?.()) {
+      const drives = (await listDrives(this.db)).filter((d) => d.enabled);
+      const selected = single ? drives.filter((d) => d.id === want) : drives;
+      const remaining = selected.filter((d) => !processed.has(d.id));
+      for (const drive of remaining) {
+        this.emitIndex(drive.id, drive.label, 0, 0, "waiting", null, null, drive.path);
+      }
+      const next = remaining[0];
+      if (!next) break;
+      processed.add(next.id);
+      await this.runDrive(next.id, next.path, next.label, retryFailures);
+      if (single) break;
     }
   }
 

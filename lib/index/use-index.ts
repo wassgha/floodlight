@@ -54,6 +54,7 @@ export function useIndexStatus(): EngineStatus {
           const prev = s.drives.find((d) => d.driveId === event.mountId);
           const nextDrive = {
             driveId: event.mountId,
+            enabled: prev?.enabled ?? true,
             label: event.label,
             path: event.path ?? prev?.path ?? "",
             done: event.done,
