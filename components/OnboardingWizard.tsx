@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useDisplayPath } from "@/hooks/useDisplayPath";
 import { LogoGlyph } from "./LogoMark";
@@ -45,6 +45,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
   const [launchAtLogin, setLaunchAtLogin] = useState(true);
   const [indexOnBattery, setIndexOnBattery] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -138,27 +145,26 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     }
   }
 
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
-      <div className={standalone ? "w-full max-w-lg" : "w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"}>
+  const content = (
+      <div className="w-full max-w-lg">
         <LogoGlyph size={36} className="text-zinc-800 dark:text-zinc-100" />
         {step === 1 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.welcomeTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.welcomeBody")}</p>
             <p className="mt-3 text-[12px] text-zinc-400">{t("onboard.modelNote")}</p>
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="mt-6 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
+              className="ml-auto mt-6 flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
             >
-              {t("onboard.continue")}
+              {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
             </button>
           </>
         ) : null}
         {step === 2 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.foldersBody")}</p>
             <ul className="mt-4 max-h-64 space-y-1 overflow-auto" data-testid="onboard-folders">
               {candidates.map((c) => (
@@ -223,16 +229,16 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
+                className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
               >
-                {t("onboard.continue")}
+                {t("onboard.continue")} <ArrowRight size={15} aria-hidden="true" />
               </button>
             </div>
           </>
         ) : null}
         {step === 3 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.prefsTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.prefsTitle")}</h1>
             {isElectron ? (
               <label className="mt-4 flex cursor-pointer items-start gap-2.5">
                 <input
@@ -276,7 +282,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
         ) : null}
         {step === 4 ? (
           <>
-            <h1 className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.doneTitle")}</h1>
+            <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.doneTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.doneBody")}</p>
             <button
               type="button"
@@ -288,6 +294,15 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
           </>
         ) : null}
       </div>
-    </div>
+  );
+
+  if (standalone) {
+    return <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">{content}</div>;
+  }
+  return (
+    <dialog ref={dialogRef} aria-labelledby="onboarding-title" onCancel={(event) => event.preventDefault()}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-xl backdrop:bg-black/25 backdrop:backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100">
+      {content}
+    </dialog>
   );
 }

@@ -135,7 +135,7 @@ export const en = {
   "index.waiting": "Waiting for the model",
   "onboard.welcomeTitle": "Welcome to Floodlight",
   "onboard.welcomeBody":
-    "Floodlight finds photos, PDFs, and moments in audio and video by what they contain — all on this device. Nothing leaves your computer except a one-time download of the search model.",
+    "Find photos, PDFs, and moments in audio and video by their content. Your files stay on this device.",
   "onboard.modelNote": "The model is about 250 MB and is downloaded once.",
   "onboard.foldersTitle": "What should Floodlight search?",
   "onboard.foldersBody":

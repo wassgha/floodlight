@@ -159,7 +159,7 @@ export default function FileBrowser() {
   useEffect(() => {
     if (isElectron) return;
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) return;
+      if (onboardingNeeded || isTypingTarget(event.target)) return;
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.shiftKey && !event.altKey && event.code === "Space") {
         event.preventDefault();
@@ -168,7 +168,7 @@ export default function FileBrowser() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setSearchOpen]);
+  }, [onboardingNeeded, setSearchOpen]);
 
   const visible = store.entries;
   const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
@@ -286,7 +286,7 @@ export default function FileBrowser() {
       <div className="flex min-h-0 flex-1">
         <aside
           className={`w-48 shrink-0 flex-col border-r border-zinc-200/80 bg-white/60 lg:w-[15.5rem] dark:border-zinc-800 dark:bg-zinc-950/40 ${
-            isElectron ? "flex" : onboardingNeeded ? "hidden" : "hidden md:flex"
+            isElectron ? "flex" : "hidden md:flex"
           }`}
         >
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -413,18 +413,6 @@ export default function FileBrowser() {
                 {t("onboard.continue")}
               </button>
             </div>
-          ) : onboardingNeeded ? (
-            <OnboardingWizard
-              onDone={() => {
-                setOnboardingNeeded(false);
-                void indexClient.listDrives().then((rows) => {
-                  const drives = rows as DriveRow[];
-                  const first = drives[0];
-                  if (first) void store.openPath(first.path, first.label);
-                  else void store.boot();
-                });
-              }}
-            />
           ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
@@ -468,6 +456,20 @@ export default function FileBrowser() {
           </footer>
         </main>
       </div>
+
+      {onboardingNeeded && !isElectron && (
+        <OnboardingWizard
+          onDone={() => {
+            setOnboardingNeeded(false);
+            void indexClient.listDrives().then((rows) => {
+              const drives = rows as DriveRow[];
+              const first = drives[0];
+              if (first) void store.openPath(first.path, first.label);
+              else void store.boot();
+            });
+          }}
+        />
+      )}
 
       {store.error || store.accessPath ? (
         <div className="fixed right-4 bottom-4 z-40 flex w-[min(22rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-zinc-200 bg-white p-3 text-[13px] text-zinc-800 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">

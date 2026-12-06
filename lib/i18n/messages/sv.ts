@@ -140,7 +140,7 @@ export const sv: Record<MessageKey, string> = {
   "index.modelError": "Kunde inte läsa in den lokala modellen. Namnsökning fungerar fortfarande.",
   "index.waiting": "Väntar på modellen",
   "onboard.welcomeTitle": "Välkommen till Floodlight",
-  "onboard.welcomeBody": "Floodlight hittar foton, PDF:er och ögonblick i ljud och video efter vad de innehåller — allt på den här enheten. Ingenting lämnar din dator förutom en engångshämtning av sökmodellen.",
+  "onboard.welcomeBody": "Hitta foton, PDF:er och ögonblick i ljud och video utifrån deras innehåll. Dina filer stannar på den här enheten.",
   "onboard.modelNote": "Modellen är cirka 250 MB och hämtas en gång.",
   "onboard.foldersTitle": "Vad ska Floodlight söka i?",
   "onboard.foldersBody": "Välj mappar att indexera. Du kan lägga till fler senare i Inställningar.",
