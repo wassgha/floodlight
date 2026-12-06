@@ -423,7 +423,7 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {showGrantBar ? (
+          {showGrantBar && visible.length > 0 ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-red-900/15 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:border-red-800/40 dark:bg-red-950/35 dark:text-red-200">
               <span role="status">{t(store.error ?? "files.grantAccess")}</span>
               <button type="button" onClick={retryAccess}
@@ -464,6 +464,17 @@ export default function FileBrowser() {
           ) : store.loading ? (
             <div className="flex flex-1 items-center justify-center text-zinc-400">
               {t("common.loading")}
+            </div>
+          ) : showGrantBar && visible.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+              <FolderOpen size={32} aria-hidden="true" className="text-zinc-400" />
+              <p role="status" className="text-[13px] text-zinc-600 dark:text-zinc-300">
+                {t(store.error ?? "files.grantAccess")}
+              </p>
+              <button type="button" onClick={retryAccess}
+                className="rounded-md bg-zinc-900 px-3 py-1.5 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
+                {t("files.requestAccess")}
+              </button>
             </div>
           ) : visible.length === 0 ? (
             <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">

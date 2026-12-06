@@ -167,7 +167,7 @@ async function listBrowser(dirPath: string): Promise<FsResult<{ entries: FileEnt
   } catch (err) {
     return {
       ok: false,
-      code: "failed",
+      code: err instanceof DOMException && err.name === "NotAllowedError" ? "denied" : "failed",
       detail: err instanceof Error ? err.message : String(err),
     };
   }
