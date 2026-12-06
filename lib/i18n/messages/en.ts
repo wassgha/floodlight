@@ -149,6 +149,14 @@ export const en = {
   "onboard.batteryBody":
     "When off, the first pass pauses on battery. New files still get indexed.",
   "onboard.start": "Start indexing",
+  "onboard.mcpTitle": "Connect an AI assistant",
+  "onboard.mcpBody": "Choose a client to search your indexed files while Floodlight is open. You can skip this step.",
+  "onboard.mcpOther": "Other client",
+  "onboard.mcpConfig": "Merge this entry into {file}, then restart your client.",
+  "onboard.mcpCopy": "Copy configuration",
+  "onboard.mcpCopied": "Copied",
+  "onboard.mcpSend": "Send the prepared prompt in {client} to finish setup.",
+  "onboard.mcpError": "Could not prepare the connection. Choose a client to retry.",
   "onboard.continue": "Continue",
   "onboard.doneTitle": "You’re set",
   "onboard.doneBody":

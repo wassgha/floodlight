@@ -230,7 +230,8 @@ export default function FileBrowser() {
 
   return (
     <div className="flex h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
-      {!onboardingNeeded && <DesktopAppBanner />}
+      <DesktopAppBanner />
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <header
         className={`flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80 ${
           chrome.draggable ? "app-drag" : ""
@@ -422,7 +423,7 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {showGrantBar ? (
+          {showGrantBar && visible.length > 0 ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-red-900/15 bg-red-50 px-4 py-2.5 text-[12px] text-red-900 dark:border-red-800/40 dark:bg-red-950/35 dark:text-red-200">
               <span role="status">{t(store.error ?? "files.grantAccess")}</span>
               <button type="button" onClick={retryAccess}
@@ -463,6 +464,17 @@ export default function FileBrowser() {
           ) : store.loading ? (
             <div className="flex flex-1 items-center justify-center text-zinc-400">
               {t("common.loading")}
+            </div>
+          ) : showGrantBar && visible.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+              <FolderOpen size={32} aria-hidden="true" className="text-zinc-400" />
+              <p role="status" className="text-[13px] text-zinc-600 dark:text-zinc-300">
+                {t(store.error ?? "files.grantAccess")}
+              </p>
+              <button type="button" onClick={retryAccess}
+                className="rounded-md bg-zinc-900 px-3 py-1.5 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900">
+                {t("files.requestAccess")}
+              </button>
             </div>
           ) : visible.length === 0 ? (
             <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
@@ -537,7 +549,7 @@ export default function FileBrowser() {
       ) : null}
 
       {!isElectron && store.searchOpen ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/40 px-4 pt-[12vh] backdrop-blur-md dark:bg-black/50">
+        <div className="web-modal-backdrop absolute inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
           <button
             type="button"
             className="absolute inset-0 cursor-default"
@@ -560,6 +572,7 @@ export default function FileBrowser() {
           </div>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

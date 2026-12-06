@@ -109,7 +109,11 @@ export const useAppStore = create<AppState>((set, get) => {
       showFolder(res.path, res.entries, false, historyTarget, name);
       return;
     }
-    const indexed = res.code === "denied" ? [] : await indexClient.listPath(path).catch(() => []);
+    if (res.code === "denied" || (source.kind === "browser" && res.code === "not-found")) {
+      showFolder(path, [], true, historyTarget, name);
+      return;
+    }
+    const indexed = await indexClient.listPath(path).catch(() => []);
     if (request !== navigation) return;
     if (indexed.length > 0) {
       showFolder(path, indexed, source.kind === "browser", historyTarget, name);
@@ -117,8 +121,8 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     set({
       loading: false,
-      error: res.code === "denied" ? "error.permission" : "error.listFolder",
-      accessPath: res.code === "denied" || (source.kind === "browser" && res.code === "not-found") ? path : null,
+      error: "error.listFolder",
+      accessPath: null,
     });
   }
 
@@ -211,7 +215,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const { accessPath } = get();
       const source = getFileSource();
       if (!source || !accessPath) return;
+      const request = navigation;
       const res = await source.pickFolder(startIn ?? accessPath);
+      if (request !== navigation || get().accessPath !== accessPath) return;
       if (!res.ok) {
         if (res.code !== "cancelled") set({ error: "error.permission" });
         return;

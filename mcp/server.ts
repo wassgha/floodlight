@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
 import { EngineHost } from "../lib/engine/host";
 import { indexDir } from "../lib/engine/paths";
 
@@ -7,15 +8,15 @@ function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
 }
 
-function asRecord(args: unknown): Record<string, unknown> {
-  if (args && typeof args === "object") return args as Record<string, unknown>;
-  return {};
-}
-
 export async function startMcpServer(host?: EngineHost): Promise<McpServer> {
   const engine = host ?? new EngineHost({ mode: "fs", dataDir: indexDir() });
   await engine.open();
+  const server = createMcpServer(engine);
+  if (!host) await server.connect(new StdioServerTransport());
+  return server;
+}
 
+export function createMcpServer(engine: Pick<EngineHost, "search" | "status" | "addDrive" | "listDrives" | "removeDrive">): McpServer {
   const server = new McpServer({
     name: "floodlight",
     version: "0.1.0",
@@ -24,16 +25,12 @@ export async function startMcpServer(host?: EngineHost): Promise<McpServer> {
   server.registerTool(
     "search",
     {
+      inputSchema: { query: z.string(), kind: z.enum(["screenshot", "image", "pdf", "doc", "audio", "video"]).optional(), limit: z.number().int().positive().optional() },
       description:
         "Search the on-device Floodlight index. Arguments: query (string), kind (optional screenshot|image|pdf|doc|audio|video), limit (optional number). Returns path, kind, loc, excerpt, and score — never file bytes.",
     },
-    async (args) => {
-      const a = asRecord(args);
-      const hits = await engine.search({
-        query: String(a.query ?? ""),
-        kind: typeof a.kind === "string" ? (a.kind as never) : null,
-        limit: typeof a.limit === "number" ? a.limit : 20,
-      });
+    async ({ query, kind, limit = 20 }) => {
+      const hits = await engine.search({ query, kind, limit });
       return textResult(
         JSON.stringify(
           hits.map((h) => ({
@@ -73,13 +70,11 @@ export async function startMcpServer(host?: EngineHost): Promise<McpServer> {
   server.registerTool(
     "add_mount",
     {
+      inputSchema: { path: z.string().min(1), label: z.string().optional() },
       description: "Add a local folder as an indexed drive. Arguments: path (string), label (optional).",
     },
-    async (args) => {
-      const a = asRecord(args);
-      const drive = await engine.addDrive(String(a.path ?? ""), {
-        label: typeof a.label === "string" ? a.label : undefined,
-      });
+    async ({ path, label }) => {
+      const drive = await engine.addDrive(path, { label });
       return textResult(JSON.stringify({ id: drive.id, path: drive.path, label: drive.label }));
     }
   );
@@ -87,16 +82,16 @@ export async function startMcpServer(host?: EngineHost): Promise<McpServer> {
   server.registerTool(
     "remove_mount",
     {
+      inputSchema: { id: z.number().int().positive().optional(), path: z.string().min(1).optional() },
       description: "Remove a drive from the index. Arguments: id (number) or path (string).",
     },
-    async (args) => {
-      const a = asRecord(args);
-      if (typeof a.id === "number") {
-        await engine.removeDrive(a.id);
-        return textResult(JSON.stringify({ removed: a.id }));
+    async ({ id, path }) => {
+      if (id != null) {
+        await engine.removeDrive(id);
+        return textResult(JSON.stringify({ removed: id }));
       }
       const drives = await engine.listDrives();
-      const match = drives.find((d) => d.path === a.path);
+      const match = drives.find((d) => d.path === path);
       if (!match) return textResult(JSON.stringify({ error: "not found" }));
       await engine.removeDrive(match.id);
       return textResult(JSON.stringify({ removed: match.id }));
@@ -130,9 +125,5 @@ export async function startMcpServer(host?: EngineHost): Promise<McpServer> {
     }
   );
 
-  if (!host) {
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
-  }
   return server;
 }

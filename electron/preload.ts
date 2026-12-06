@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
   showSearch: (startInFolder = false) => {
     ipcRenderer.send("search:show", startInFolder);
   },
+  resizeOnboarding: (height: number) => ipcRenderer.send("onboard:resize", height),
   resizeSearch: (height: number) => ipcRenderer.send("search:resize", height),
   setSearchFolder: (folder: SearchFolder | null) => ipcRenderer.send("search:set-folder", folder),
   getSearchContext: (): Promise<SearchContext> => ipcRenderer.invoke("search:get-context"),
@@ -65,6 +66,8 @@ contextBridge.exposeInMainWorld("floodlightDesktop", {
   openOnboard: () => {
     ipcRenderer.send("window:onboard");
   },
+  openMcpAgent: (client: "claude" | "codex") => ipcRenderer.invoke("onboard:open-mcp-agent", client),
+  getMcpConfig: () => ipcRenderer.invoke("onboard:mcp-config"),
   finishOnboard: () => {
     ipcRenderer.send("window:onboard-done");
   },

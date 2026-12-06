@@ -5,10 +5,12 @@
  * already lives inside the static `out/` export).
  */
 import { build } from "esbuild";
-import { mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 
 rmSync("electron-dist", { recursive: true, force: true });
 mkdirSync("electron-dist", { recursive: true });
+
+copyFileSync("mcp/desktop-relay.mjs", "electron-dist/desktop-relay.mjs");
 
 const shared = {
   bundle: true,

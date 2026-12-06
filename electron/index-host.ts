@@ -2,6 +2,7 @@
  * Index worker: PGlite + the embedder. Spawned as a real Node process when
  * possible so onnxruntime-node's prebuild matches the ABI.
  */
+import { existsSync } from "node:fs";
 import { EngineHost, dispatchHost } from "../lib/engine/host";
 import { createNodeAdapter } from "../lib/engine/fs-access";
 import type { VideoClip } from "../lib/engine/video";
@@ -63,6 +64,17 @@ function decodeVideo(path: string): Promise<VideoClip[]> {
   });
 }
 
+let mcpListener: Promise<void> | undefined;
+function enableMcp(engine: EngineHost) {
+  const file = process.env.FLOODLIGHT_MCP_DISCOVERY;
+  if (!file) throw new Error("Missing desktop MCP endpoint path");
+  mcpListener ??= import("./mcp-listener").then(({ listenForMcp }) => listenForMcp(engine, file)).catch((error) => {
+    mcpListener = undefined;
+    throw error;
+  });
+  return mcpListener;
+}
+
 function ensureHost(dataDir?: string): Promise<EngineHost> {
   host ??= createNodeAdapter().then((adapter) => {
     const engine = new EngineHost({
@@ -71,6 +83,9 @@ function ensureHost(dataDir?: string): Promise<EngineHost> {
       dataDir: dataDir || indexDir(),
       adapter: { ...adapter, videoClips: decodeVideo },
     });
+    if (process.env.FLOODLIGHT_MCP_DISCOVERY && existsSync(process.env.FLOODLIGHT_MCP_DISCOVERY)) {
+      void enableMcp(engine).catch((error) => console.error("Desktop MCP unavailable", error));
+    }
     engine.onEvent((event) => ipc.post({ type: "event", event }));
     return engine;
   });
@@ -94,7 +109,7 @@ ipc.onMessage((raw) => {
   void (async () => {
     try {
       const engine = await ensureHost(data.dataDir);
-      const result = await dispatchHost(engine, String(data.type ?? "status"), data.payload);
+      const result = data.type === "enableDesktopMcp" ? await enableMcp(engine) : await dispatchHost(engine, String(data.type ?? "status"), data.payload);
       ipc.post({ type: "reply", id: data.id, ok: true, result });
     } catch (err) {
       ipc.post({

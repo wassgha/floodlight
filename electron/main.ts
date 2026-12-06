@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { initMainSentry, setMainTelemetryEnabled } from "./sentry";
 import { initAutoUpdater } from "./updater";
 import { allowedUserPath, registerFsIpc } from "./fs";
-import { invokeIndex, registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
+import { desktopMcpConfig, invokeIndex, registerIndexIpc, startIndexHost, stopIndexHost } from "./index-ipc";
 import {
   buildAppMenu,
   setRecentFolders,
@@ -472,16 +472,18 @@ function createAuxWindow(opts: {
   title: string;
   path: string;
   show?: boolean;
-  settings?: boolean;
+  minHeight?: number;
 }): BrowserWindow {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
     minWidth: 360,
-    minHeight: 420,
+    minHeight: opts.minHeight ?? 420,
     show: opts.show ?? true,
     title: opts.title,
-    ...(opts.settings ? { ...macTitleBar, fullscreenable: false, maximizable: false } : {}),
+    ...macTitleBar,
+    fullscreenable: false,
+    maximizable: false,
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -511,7 +513,6 @@ function showSettingsWindow(): void {
     height: 640,
     title: t("settingsTitle"),
     path: "/settings",
-    settings: true,
     show: false,
   });
   settingsWindow = win;
@@ -543,8 +544,9 @@ function showOnboardWindow(): void {
     return;
   }
   const win = createAuxWindow({
-    width: 560,
-    height: 740,
+    width: 580,
+    height: 320,
+    minHeight: 200,
     title: t("onboardTitle"),
     path: "/onboard",
   });
@@ -608,6 +610,16 @@ if (!gotLock) {
   ipcMain.on("search:show", (event, startInFolder: unknown) => {
     showSearchWindow(event.sender === mainWindow?.webContents && startInFolder === true);
   });
+  ipcMain.on("onboard:resize", (event, height: unknown) => {
+    const win = onboardWindow;
+    if (!win || event.sender !== win.webContents || typeof height !== "number" || !Number.isFinite(height)) return;
+    const bounds = win.getBounds();
+    const work = screen.getDisplayMatching(bounds).workArea;
+    const frame = bounds.height - win.getContentBounds().height;
+    const nextHeight = Math.min(work.height, Math.max(200, Math.ceil(height) + frame));
+    const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - nextHeight));
+    if (nextHeight !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height: nextHeight });
+  });
   ipcMain.on("search:resize", (event, height: unknown) => {
     const win = searchWindow;
     if (process.platform !== "darwin" || !win || win.isDestroyed() || event.sender !== win.webContents) return;
@@ -630,6 +642,25 @@ if (!gotLock) {
   });
   ipcMain.on("window:settings", () => showSettingsWindow());
   ipcMain.on("window:onboard", () => showOnboardWindow());
+  ipcMain.handle("onboard:open-mcp-agent", async (event, client: unknown) => {
+    if (event.sender !== onboardWindow?.webContents || (client !== "codex" && client !== "claude")) {
+      throw new Error("Invalid MCP setup request");
+    }
+    const launch = await desktopMcpConfig();
+    const target = client === "codex" ? "Codex's user MCP configuration" : "the local Claude Desktop MCP configuration (claude_desktop_config.json)";
+    const prompt = [
+      `Please configure Floodlight as a local stdio MCP server in ${target}.`,
+      "Add or update only the server named floodlight, preserving other settings. Use this exact launch configuration:",
+      JSON.stringify(launch),
+      "Verify the configuration and, if available, call Floodlight's status tool. Tell me if a client restart is needed.",
+    ].join("\n");
+    const base = client === "codex" ? "codex://new?prompt=" : "claude://code/new?q=";
+    await shell.openExternal(base + encodeURIComponent(prompt));
+  });
+  ipcMain.handle("onboard:mcp-config", (event) => {
+    if (event.sender !== onboardWindow?.webContents) throw new Error("Expected onboarding window");
+    return desktopMcpConfig();
+  });
   ipcMain.on("window:onboard-done", (event) => {
     if (event.sender === onboardWindow?.webContents) finishOnboarding();
   });

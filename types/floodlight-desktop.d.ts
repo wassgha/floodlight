@@ -44,11 +44,14 @@ export interface FloodlightDesktop {
   onFullScreenChange: (callback: (value: boolean) => void) => () => void;
   hideSearch: () => void;
   showSearch: (startInFolder?: boolean) => void;
+  resizeOnboarding: (height: number) => void;
   resizeSearch: (height: number) => void;
   setSearchFolder: (folder: SearchFolder | null) => void;
   getSearchContext: () => Promise<SearchContext>;
   openSettings: () => void;
   openOnboard: () => void;
+  openMcpAgent: (client: "claude" | "codex") => Promise<void>;
+  getMcpConfig: () => Promise<{ command: string; args: string[]; env?: Record<string, string> }>;
   finishOnboard: () => void;
   showMain: () => void;
   closeWindow: () => void;
