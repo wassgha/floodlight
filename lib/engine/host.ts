@@ -106,7 +106,12 @@ export class EngineHost {
     void this.embedder.load((event) => {
       this.model = event;
       this.emit(event);
-    }).then(() => this.syncFingerprint().then(() => this.resumePendingIndex()));
+    }).then(async () => {
+      await this.syncFingerprint();
+      // Let the ready event flush before the first ONNX inference.
+      await new Promise((r) => setTimeout(r, 50));
+      await this.resumePendingIndex();
+    });
   }
 
   private fingerprintKey(): string {

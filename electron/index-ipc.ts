@@ -1,5 +1,5 @@
 import { app, ipcMain, powerMonitor } from "electron";
-import { fork, type ChildProcess } from "node:child_process";
+import { execFileSync, fork, type ChildProcess } from "node:child_process";
 import { delimiter, join, sep } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
 import { indexDir } from "../lib/engine/paths";
@@ -7,6 +7,7 @@ import { indexDir } from "../lib/engine/paths";
 let child: ChildProcess | null = null;
 let nextId = 1;
 let crashCount = 0;
+let useMockEmbedder = false;
 let cooldownUntil = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let stopping = false;
@@ -35,6 +36,34 @@ function nodePath(): string {
   return [join(appPath, "node_modules"), join(unpacked, "node_modules"), process.env.NODE_PATH]
     .filter((p): p is string => Boolean(p))
     .join(delimiter);
+}
+
+/**
+ * onnxruntime-node ships prebuilds for Node, not Electron. Loading them in
+ * `ELECTRON_RUN_AS_NODE` aborts right after the session is created (model
+ * hits 100% then the host dies with no exit code). Prefer a real Node binary
+ * in unpackaged `electron:dev`.
+ */
+function workerExec(): { execPath: string; electronAsNode: boolean } {
+  const override = process.env.FLOODLIGHT_NODE;
+  if (override && existsSync(override)) {
+    return { execPath: override, electronAsNode: /electron/i.test(override) };
+  }
+  if (!app.isPackaged) {
+    try {
+      const resolved = execFileSync("/usr/bin/env", ["node", "-p", "process.execPath"], {
+        encoding: "utf8",
+        env: process.env,
+        timeout: 4000,
+      }).trim();
+      if (resolved && existsSync(resolved) && !/Electron\.app|\.Electron\//i.test(resolved)) {
+        return { execPath: resolved, electronAsNode: false };
+      }
+    } catch {
+      // Fall through to Electron's binary.
+    }
+  }
+  return { execPath: process.execPath, electronAsNode: true };
 }
 
 function attach(proc: ChildProcess): void {
@@ -74,30 +103,33 @@ function attach(proc: ChildProcess): void {
     const waiter = pending.get(data.id);
     if (!waiter) return;
     pending.delete(data.id);
-    crashCount = 0;
     if (data.ok) waiter.resolve(data.result);
     else waiter.reject(new Error(data.error ?? "Index host failed"));
   });
   proc.on("error", (err) => {
     console.error("[floodlight] index host error", err);
   });
-  proc.on("exit", (code) => {
-    console.warn("[floodlight] index host exited", code ?? "?");
+  proc.on("exit", (code, signal) => {
+    const why = signal ? `signal ${signal}` : `code ${code ?? "?"}`;
+    console.warn("[floodlight] index host exited", why);
     if (child === proc) child = null;
     for (const [id, waiter] of pending) {
-      waiter.reject(new Error(`Index host exited (${code ?? "?"})`));
+      waiter.reject(new Error(`Index host exited (${why})`));
       pending.delete(id);
     }
     if (stopping || code === 0) return;
     crashCount += 1;
-    const delay = Math.min(10_000, 750 * 2 ** Math.max(0, crashCount - 1));
+    // A native abort after "model ready" will never succeed on retry with the
+    // same Electron ABI. Stay up on name embeddings instead of re-downloading.
+    useMockEmbedder = true;
+    const delay = Math.min(8_000, 1000 * crashCount);
     cooldownUntil = Date.now() + delay;
     if (crashCount >= 5) {
       console.error("[floodlight] index host crashed repeatedly; not restarting");
       return;
     }
     if (restartTimer) clearTimeout(restartTimer);
-    console.warn(`[floodlight] restarting index host in ${delay}ms`);
+    console.warn(`[floodlight] restarting index host in ${delay}ms (name embeddings)`);
     restartTimer = setTimeout(() => {
       restartTimer = null;
       try {
@@ -118,16 +150,17 @@ function spawnHost(): ChildProcess | null {
     throw new Error("Index host cannot start before Electron is ready");
   }
   const script = hostScript();
-  console.log("[floodlight] starting index host", script);
+  const worker = workerExec();
+  console.log("[floodlight] starting index host", script, "via", worker.execPath);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ELECTRON_RUN_AS_NODE: "1",
     NODE_PATH: nodePath(),
   };
-  // After a couple of native aborts, stay up with name-only embeddings.
-  if (crashCount >= 2) env.FLOODLIGHT_EMBED = "mock";
+  delete env.ELECTRON_RUN_AS_NODE;
+  if (worker.electronAsNode) env.ELECTRON_RUN_AS_NODE = "1";
+  if (useMockEmbedder) env.FLOODLIGHT_EMBED = "mock";
   const proc = fork(script, [], {
-    execPath: process.execPath,
+    execPath: worker.execPath,
     execArgv: [],
     env,
     cwd: app.getAppPath(),

@@ -1,7 +1,6 @@
 /**
- * Index worker: PGlite + the embedder. Spawned with ELECTRON_RUN_AS_NODE so
- * native addons (onnxruntime, PGlite wasm) are not loaded inside a Chromium
- * utility process — that path was aborting with exit code 5 and restarting.
+ * Index worker: PGlite + the embedder. Spawned as a real Node process when
+ * possible so onnxruntime-node's prebuild matches the ABI.
  */
 import { EngineHost, dispatchHost } from "../lib/engine/host";
 import { indexDir } from "../lib/engine/paths";
@@ -41,6 +40,7 @@ if (!parent) {
   process.exit(1);
 }
 const ipc = parent;
+console.log("[floodlight] index host node", process.version, process.execPath);
 
 process.on("uncaughtException", (err) => {
   console.error("[floodlight] index host crash", err);
