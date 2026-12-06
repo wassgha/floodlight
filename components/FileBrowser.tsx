@@ -431,7 +431,7 @@ export default function FileBrowser() {
               </button>
             </div>
           ) : showMountPrompt && path ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-zinc-100 px-4 py-2.5 text-[12px] text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-900/10 dark:border-zinc-100/10 bg-zinc-100 px-4 py-2.5 text-[12px] text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
               <span>{t("files.indexPrompt")}</span>
               <button type="button" onClick={() => void store.mountFolder(path, folderLabel ?? undefined)}
                 disabled={Boolean(store.mountingPath)}
