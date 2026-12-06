@@ -617,7 +617,8 @@ if (!gotLock) {
     const work = screen.getDisplayMatching(bounds).workArea;
     const frame = bounds.height - win.getContentBounds().height;
     const nextHeight = Math.min(work.height, Math.max(200, Math.ceil(height) + frame));
-    const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - nextHeight));
+    const centeredY = Math.round(bounds.y + bounds.height / 2) - Math.round(nextHeight / 2);
+    const y = Math.max(work.y, Math.min(centeredY, work.y + work.height - nextHeight));
     if (nextHeight !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height: nextHeight });
   });
   ipcMain.on("search:resize", (event, height: unknown) => {
