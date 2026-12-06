@@ -49,9 +49,9 @@ interface AppState {
   setSearchOpen: (open: boolean) => void;
   boot: (opts?: { openFolder?: boolean }) => Promise<void>;
   openPath: (path: string, name?: string) => Promise<void>;
-  pickFolder: (mount?: boolean) => Promise<void>;
+  pickFolder: (mount?: boolean, startIn?: SpecialFolder) => Promise<void>;
   mountFolder: (path: string, name?: string) => Promise<void>;
-  retryFolderAccess: () => Promise<void>;
+  retryFolderAccess: (startIn?: SpecialFolder) => Promise<void>;
   dismissNotice: () => void;
   moveHistory: (offset: -1 | 1) => Promise<void>;
   openEntry: (entry: FileEntry) => Promise<void>;
@@ -192,8 +192,8 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    pickFolder: async (mount = true) => {
-      const res = await getFileSource()?.pickFolder();
+    pickFolder: async (mount = true, startIn) => {
+      const res = await getFileSource()?.pickFolder(startIn);
       if (!res) return;
       if (!res.ok) {
         if (res.code !== "cancelled") {
@@ -207,11 +207,11 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    retryFolderAccess: async () => {
+    retryFolderAccess: async (startIn) => {
       const { accessPath } = get();
       const source = getFileSource();
       if (!source || !accessPath) return;
-      const res = await source.pickFolder(accessPath);
+      const res = await source.pickFolder(startIn ?? accessPath);
       if (!res.ok) {
         if (res.code !== "cancelled") set({ error: "error.permission" });
         return;

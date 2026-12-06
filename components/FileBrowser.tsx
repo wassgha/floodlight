@@ -172,11 +172,11 @@ export default function FileBrowser() {
 
   const visible = store.entries;
   const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
-  const isPresetPath = (folder: string) => WEB_PRESETS.some(([id, name]) =>
+  const findPreset = (folder: string) => WEB_PRESETS.find(([id, name]) =>
     folder === name || folder === t(LOCATION_KEYS[id]) || (id === "videos" && folder === "Videos"));
   const favorites = isElectron
     ? store.locations.map((loc) => ({ ...loc, label: t(LOCATION_KEYS[loc.id]) }))
-    : (store.ready ? webFavorites : []).filter((folder) => !isPresetPath(folder)).map((path) => ({ id: path, path, label: path.split("/").at(-1) || path }));
+    : (store.ready ? webFavorites : []).filter((folder) => !findPreset(folder)).map((path) => ({ id: path, path, label: path.split("/").at(-1) || path }));
   const mounted = index.drives.filter((drive) => drive.enabled !== false && drive.path);
   const coveringMount = path && mounted
     .filter((drive) => folderContains(drive.path, path))
@@ -301,13 +301,13 @@ export default function FileBrowser() {
                   const known = [path, ...mounted.map((drive) => drive.path), ...store.recents.map((folder) => folder.id)]
                     .find((folder) => folder && names.includes(folder));
                   return <SidebarFolder key={id} label={label} selected={Boolean(known && path === known)}
-                    onClick={() => known ? void openPath(known, label) : void store.pickFolder(false)} />;
+                    onClick={() => known ? void openPath(known, label) : void store.pickFolder(false, id)} />;
                 })}
                 {favorites.map((loc) => (
                   <SidebarFolder key={loc.id} label={loc.label} selected={path === loc.path}
                     onClick={() => void openPath(loc.path, loc.label)} />
                 ))}
-                {store.ready && !isElectron && !(path && isPresetPath(path)) && (
+                {store.ready && !isElectron && !(path && findPreset(path)) && (
                   <button type="button" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     onClick={async () => {
                       if (path) return toggleFavorite(path);
@@ -479,7 +479,7 @@ export default function FileBrowser() {
               {store.accessPath ? <p className="mt-0.5 truncate text-[11px] text-zinc-500" title={store.accessPath}>{store.accessPath}</p> : null}
             </div>
             {store.accessPath ? (
-              <button type="button" onClick={() => void store.retryFolderAccess()}
+              <button type="button" onClick={() => void store.retryFolderAccess(!isElectron && store.accessPath ? findPreset(store.accessPath.split("/")[0])?.[0] : undefined)}
                 className="mt-2 rounded-md bg-zinc-100 px-2.5 py-1 font-medium hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">
                 {t("files.requestAccess")}
               </button>
