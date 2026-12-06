@@ -1,19 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, AudioLines, Clock3, FileText, FolderPlus, Images } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useDisplayPath } from "@/hooks/useDisplayPath";
 import { LogoGlyph } from "./LogoMark";
+import { useIndexStatus } from "@/lib/index/use-index";
 import { indexClient } from "@/lib/index/client";
 import { getFileSource } from "@/lib/files/source";
 import {
   filesFromDrop,
   folderFromFiles,
-  openWebFolderPicker,
   rememberWebFolder,
-  subscribeWebFolder,
-  type PickedWebFolder,
 } from "@/lib/files/web-folder";
 import type { DriveSpecial, KindCounts } from "@/lib/engine/types";
 import type { SpecialFolder } from "@/lib/files/types";
@@ -53,75 +51,37 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     return () => dialog?.close();
   }, []);
 
-  useEffect(() => {
-    void (async () => {
-      const source = getFileSource();
-      const next: Candidate[] = [];
-      if (source?.kind === "desktop") {
-        for (const spec of SPECIALS) {
-          const res = await source.special(spec.folder);
-          if (!res.ok) continue;
-          let counts: KindCounts | null = null;
-          try {
-            counts = await indexClient.previewCounts(res.path);
-          } catch {
-            counts = null;
-          }
-          next.push({
-            special: spec.id,
-            path: res.path,
-            label: t(spec.labelKey),
-            counts,
-            selected: spec.id === "pictures" || spec.id === "documents" || spec.id === "desktop",
-          });
-        }
-      }
-      setCandidates(next);
-    })();
-  }, [t]);
+  const { model } = useIndexStatus();
+  const [choosing, setChoosing] = useState(false);
 
-  const addFolder = useCallback(async (folder: PickedWebFolder) => {
-    rememberWebFolder(folder);
+  async function addFolder(path: string, label: string, files?: File[], special: DriveSpecial = null) {
     let counts: KindCounts | null = null;
     try {
-      counts = await indexClient.previewCounts(folder.path, folder.files);
+      counts = await indexClient.previewCounts(path, files);
     } catch {
-      counts = null;
+      // A granted folder can still be indexed if its preview is unavailable.
     }
     setCandidates((list) => [
-      ...list.filter((c) => c.path !== folder.path),
-      {
-        special: null,
-        path: folder.path,
-        label: folder.name,
-        counts,
-        selected: true,
-        files: folder.files,
-      },
+      ...list.filter((c) => c.path !== path),
+      { path, label, files, special, counts, selected: true },
     ]);
-  }, []);
+  }
 
-  useEffect(() => {
-    if (step !== 2) return;
-    return subscribeWebFolder((folder) => {
-      void addFolder(folder);
-    });
-  }, [step, addFolder]);
-
-  async function addCustom() {
-    if (isElectron) {
-      const source = getFileSource();
-      if (!source) return;
-      const res = await source.pickFolder();
-      if (!res.ok) return;
-      await addFolder({
-        path: res.path,
-        name: res.name,
-        files: res.files ?? [],
-      });
-      return;
+  async function chooseFolder(spec?: (typeof SPECIALS)[number]) {
+    const source = getFileSource();
+    if (!source) return;
+    setChoosing(true);
+    try {
+      const location = spec && source.kind === "desktop" ? await source.special(spec.folder) : null;
+      const picked = await source.pickFolder(location?.ok ? location.path : undefined);
+      if (!picked.ok) return;
+      const standard = location?.ok ? picked.path === location.path :
+        spec && [spec.folder, t(spec.labelKey), ...(spec.id === "videos" ? ["Movies"] : [])]
+          .some((name) => name.toLowerCase() === picked.name.toLowerCase());
+      await addFolder(picked.path, picked.name, picked.files, standard && spec ? spec.id : null);
+    } finally {
+      setChoosing(false);
     }
-    openWebFolderPicker();
   }
 
   async function finish() {
@@ -167,6 +127,16 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             <h1 id="onboarding-title" className="mt-4 text-[18px] font-medium tracking-tight">{t("onboard.foldersTitle")}</h1>
             <p className="mt-2 text-[13px] leading-relaxed text-zinc-500">{t("onboard.foldersBody")}</p>
             <ul className="mt-4 max-h-64 space-y-1 overflow-auto" data-testid="onboard-folders">
+              {SPECIALS.filter((spec) => !candidates.some((c) => c.special === spec.id)).map((spec) => (
+                <li key={spec.id} className="flex items-center justify-between gap-2 px-2 py-1.5 text-[13px]">
+                  <span>{t(spec.labelKey)}</span>
+                  <button type="button" disabled={choosing} onClick={() => void chooseFolder(spec)}
+                    aria-label={`${t("files.requestAccess")} (${t(spec.labelKey)})`}
+                    className="rounded-md bg-zinc-100 px-2 py-1 text-[12px] disabled:opacity-50 dark:bg-zinc-800">
+                    {t("files.requestAccess")}
+                  </button>
+                </li>
+              ))}
               {candidates.map((c) => (
                 <li key={c.path} data-testid="onboard-candidate">
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
@@ -206,7 +176,8 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             </ul>
             <button
               type="button"
-              onClick={() => void addCustom()}
+              disabled={choosing}
+              onClick={() => void chooseFolder()}
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
@@ -214,7 +185,11 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               onDrop={(e) => {
                 e.preventDefault();
                 const folder = folderFromFiles(filesFromDrop(e.dataTransfer));
-                if (folder) void addFolder(folder);
+                if (folder && !choosing) {
+                  rememberWebFolder(folder);
+                  setChoosing(true);
+                  void addFolder(folder.path, folder.name, folder.files).finally(() => setChoosing(false));
+                }
               }}
               data-testid="onboard-extra-folder"
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-[12px] text-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -228,6 +203,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
               </button>
               <button
                 type="button"
+                disabled={choosing}
                 onClick={() => setStep(3)}
                 className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white dark:bg-white dark:text-zinc-900"
               >
@@ -293,6 +269,13 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
             </button>
           </>
         ) : null}
+        {model.status !== "ready" && (
+          <div className="mt-4 text-[12px] text-zinc-500">
+            {model.status === "error" ? t("index.modelError") : model.status === "downloading"
+              ? model.indeterminate ? t("index.modelBusy") : t("index.model", { percent: Math.round(model.percent) })
+              : t("index.modelLoad")}
+          </div>
+        )}
       </div>
   );
 
