@@ -12,6 +12,7 @@ import {
   rememberFolder,
   type RecentFolder,
 } from "@/lib/files/recents";
+import type { MessageKey } from "@/lib/i18n";
 import { startSessionReporting, trackEvent } from "@/lib/telemetry";
 import { indexClient } from "@/lib/index/client";
 
@@ -34,9 +35,10 @@ interface AppState {
   locations: Array<{ id: SpecialFolder; path: string }>;
   recents: RecentFolder[];
   view: ViewMode;
-  error: string | null;
+  error: MessageKey | null;
   searchOpen: boolean;
   loading: boolean;
+  needsGrant: boolean;
   setView: (view: ViewMode) => void;
   setSearchOpen: (open: boolean) => void;
   boot: () => Promise<void>;
@@ -45,6 +47,7 @@ interface AppState {
   goUp: () => Promise<void>;
   openEntry: (entry: FileEntry) => Promise<void>;
   revealEntry: (entry: FileEntry) => Promise<void>;
+  clearFolder: () => void;
   clearRecents: () => void;
 }
 
@@ -60,6 +63,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   error: null,
   searchOpen: false,
   loading: false,
+  needsGrant: false,
 
   setView: (view) => set({ view }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
@@ -79,8 +83,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     set({ ready: true, recents, locations });
-    const first = locations[0] ?? (recents[0] ? { path: recents[0].id } : null);
-    if (first) await get().openPath(first.path);
+    // Desktop can restore a special folder. On web, recents have no File
+    // handles after refresh — leave the pane empty so search stays global.
+    if (source?.kind === "desktop") {
+      const first = locations[0] ?? (recents[0] ? { path: recents[0].id } : null);
+      if (first) await get().openPath(first.path);
+    }
   },
 
   openPath: async (path, name) => {
@@ -88,27 +96,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!source) return;
     set({ loading: true, error: null });
     const res = await source.list(path);
-    if (!res.ok) {
+    if (res.ok) {
+      const folderName = name ?? path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+      const recents = rememberFolder(res.path, folderName);
       set({
+        path: res.path,
+        entries: res.entries,
+        recents,
         loading: false,
-        error:
-          res.code === "denied"
-            ? "error.permission"
-            : "error.listFolder",
+        error: null,
+        searchOpen: false,
+        needsGrant: false,
       });
+      trackEvent("folder_opened");
       return;
     }
-    const folderName = name ?? path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
-    const recents = rememberFolder(res.path, folderName);
+    try {
+      const indexed = await indexClient.listPath(path);
+      if (indexed.length > 0) {
+        const folderName = name ?? path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+        const recents = rememberFolder(path, folderName);
+        set({
+          path,
+          entries: indexed,
+          recents,
+          loading: false,
+          error: null,
+          searchOpen: false,
+          needsGrant: source.kind === "browser",
+        });
+        trackEvent("folder_opened");
+        return;
+      }
+    } catch {
+      // Index host may not be ready; fall through to the list error.
+    }
     set({
-      path: res.path,
-      entries: res.entries,
-      recents,
       loading: false,
-      error: null,
-      searchOpen: false,
+      error: res.code === "denied" ? "error.permission" : "error.listFolder",
+      needsGrant: false,
     });
-    trackEvent("folder_opened");
   },
 
   pickFolder: async () => {
@@ -154,7 +181,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().openPath(entry.path, entry.name);
       return;
     }
-    await source.open(entry.path);
+    const res = await source.open(entry.path);
+    if (!res.ok) {
+      set({
+        error: source.kind === "browser" ? null : "files.openError",
+        needsGrant: source.kind === "browser",
+      });
+    }
+  },
+
+  clearFolder: () => {
+    set({
+      path: null,
+      entries: [],
+      error: null,
+      needsGrant: false,
+      searchOpen: false,
+    });
   },
 
   revealEntry: async (entry) => {

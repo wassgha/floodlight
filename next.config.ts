@@ -55,16 +55,16 @@ const nextConfig: NextConfig = {
         images: { unoptimized: true },
       }
     : {
-        // SharedArrayBuffer (required by on-device embedding runtimes) is only
-        // available in cross-origin-isolated contexts. Keep COEP require-corp
-        // so WebKit is not left on unsafe-none.
+        // SharedArrayBuffer needs a cross-origin-isolated context. credentialless
+        // still isolates the page while letting Hugging Face ONNX weights load
+        // (they are not served with Cross-Origin-Resource-Policy: require-corp).
         async headers() {
           return [
             {
               source: "/(.*)",
               headers: [
                 { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-                { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
+                { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
               ],
             },
           ];

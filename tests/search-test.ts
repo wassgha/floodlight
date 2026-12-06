@@ -1,7 +1,7 @@
 import { rankMatches, scoreMatch } from "../lib/search/match";
 import { formatTime } from "../lib/search/format";
 import { formatBytes, kindFromExtension, kindLabelKey, classifyKind } from "../lib/files/kinds";
-import { hintKind, isInvoiceLike } from "../lib/engine/search";
+import { hintKind, isInvoiceLike, pathMatchesPrefix } from "../lib/engine/search";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -18,6 +18,10 @@ assert(kindLabelKey("screenshot") === "kind.screenshot", "screenshot label");
 assert(classifyKind("Screen Shot 2024.png", "png", false) === "screenshot", "screenshot kind");
 assert(hintKind("in a video") === "video", "video hint");
 assert(isInvoiceLike("invoice 88"), "invoice-like query");
+assert(pathMatchesPrefix("Photos/a.jpg", "Photos"), "prefix child");
+assert(pathMatchesPrefix("Photos", "Photos"), "prefix self");
+assert(!pathMatchesPrefix("Photos2/a.jpg", "Photos"), "not a prefix");
+assert(pathMatchesPrefix("Photos/a.jpg", null), "null prefix is global");
 assert(formatTime(63) === "1:03", "time format");
 assert(formatBytes(0) === "—", "empty size");
 assert(formatBytes(1536).includes("KB"), "kb");

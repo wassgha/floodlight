@@ -29,6 +29,27 @@ export function isInvoiceLike(query: string): boolean {
   return hasDigit && short && tokens.length <= 6;
 }
 
+export function pathMatchesPrefix(
+  path: string,
+  prefix: string | null | undefined
+): boolean {
+  if (!prefix) return true;
+  const p = prefix.replace(/\\/g, "/").replace(/\/+$/, "");
+  const n = path.replace(/\\/g, "/");
+  return n === p || n.startsWith(`${p}/`);
+}
+
+function appendPathPrefix(
+  params: unknown[],
+  pathPrefix: string | null | undefined
+): string {
+  if (!pathPrefix) return "";
+  const p = pathPrefix.replace(/\\/g, "/").replace(/\/+$/, "");
+  params.push(p);
+  const i = params.length;
+  return `AND (f.path = $${i} OR starts_with(f.path, $${i} || '/'))`;
+}
+
 function zscores(values: number[]): number[] {
   if (values.length === 0) return [];
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
@@ -91,12 +112,13 @@ export async function hybridSearch(
     queryVec = null;
   }
 
+  const pathPrefix = options.pathPrefix ?? null;
   const rows = queryVec
-    ? await vectorSearch(db, query, vecLiteral(queryVec), options.driveId ?? null)
-    : await keywordSearch(db, query, options.driveId ?? null);
+    ? await vectorSearch(db, query, vecLiteral(queryVec), options.driveId ?? null, pathPrefix)
+    : await keywordSearch(db, query, options.driveId ?? null, pathPrefix);
 
   if (rows.length === 0) {
-    return nameFallback(db, query, limit, hinted);
+    return nameFallback(db, query, limit, hinted, pathPrefix);
   }
 
   const byMod = new Map<Modality, RawRow[]>();
@@ -146,7 +168,7 @@ export async function hybridSearch(
 
   const hits: SearchHit[] = [...best.values()].sort((a, b) => b.score - a.score);
   if (hits.length < 3) {
-    const extra = await nameFallback(db, query, limit, hinted);
+    const extra = await nameFallback(db, query, limit, hinted, pathPrefix);
     for (const h of extra) {
       if (!best.has(h.path)) hits.push(h);
     }
@@ -159,7 +181,8 @@ async function vectorSearch(
   db: EngineDb,
   query: string,
   vec: string,
-  driveId: number | null
+  driveId: number | null,
+  pathPrefix: string | null
 ): Promise<RawRow[]> {
   const params: unknown[] = [vec, query];
   let driveClause = "";
@@ -167,6 +190,7 @@ async function vectorSearch(
     params.push(driveId);
     driveClause = `AND f.drive_id = $${params.length}`;
   }
+  const pathClause = appendPathPrefix(params, pathPrefix);
   const res = await db.query<RawRow>(
     `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
             s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
@@ -175,7 +199,7 @@ async function vectorSearch(
      FROM segments s
      JOIN files f ON f.id = s.file_id
      JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${driveClause}
+     WHERE d.enabled ${driveClause} ${pathClause}
        AND (s.embedding IS NOT NULL OR s.tsv @@ plainto_tsquery('simple', $2))
      ORDER BY dist NULLS LAST
      LIMIT 250`,
@@ -187,7 +211,8 @@ async function vectorSearch(
 async function keywordSearch(
   db: EngineDb,
   query: string,
-  driveId: number | null
+  driveId: number | null,
+  pathPrefix: string | null
 ): Promise<RawRow[]> {
   const params: unknown[] = [query];
   let driveClause = "";
@@ -195,6 +220,7 @@ async function keywordSearch(
     params.push(driveId);
     driveClause = `AND f.drive_id = $${params.length}`;
   }
+  const pathClause = appendPathPrefix(params, pathPrefix);
   const res = await db.query<RawRow>(
     `SELECT f.id AS file_id, f.path, f.kind AS file_kind, f.size, f.mtime,
             s.loc, s.loc_end, s.excerpt, s.kind AS segment_kind, s.modality,
@@ -203,7 +229,7 @@ async function keywordSearch(
      FROM segments s
      JOIN files f ON f.id = s.file_id
      JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled ${driveClause}
+     WHERE d.enabled ${driveClause} ${pathClause}
        AND s.tsv @@ plainto_tsquery('simple', $1)
      ORDER BY kw DESC
      LIMIT 250`,
@@ -216,8 +242,11 @@ async function nameFallback(
   db: EngineDb,
   query: string,
   limit: number,
-  hinted: FileKind | null
+  hinted: FileKind | null,
+  pathPrefix: string | null
 ): Promise<SearchHit[]> {
+  const params: unknown[] = [];
+  const pathClause = appendPathPrefix(params, pathPrefix);
   const res = await db.query<{
     id: string;
     path: string;
@@ -227,8 +256,9 @@ async function nameFallback(
   }>(
     `SELECT f.id, f.path, f.kind, f.size, f.mtime
      FROM files f JOIN drives d ON d.id = f.drive_id
-     WHERE d.enabled
-     LIMIT 2000`
+     WHERE d.enabled ${pathClause}
+     LIMIT 2000`,
+    params
   );
   const items = res.rows.map((r) => ({
     name: r.path.replace(/\\/g, "/").split("/").pop() ?? r.path,

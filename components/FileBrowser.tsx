@@ -8,6 +8,7 @@ import {
   List as ListIcon,
   Search,
   FolderUp,
+  X,
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
 import FileKindIcon, { kindTint } from "./FileKindIcon";
@@ -54,12 +55,23 @@ export default function FileBrowser() {
   const pickerOk = canPickFolder();
   const index = useIndexStatus();
   const [inlineQuery, setInlineQuery] = useState("");
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onboardingNeeded, setOnboardingNeeded] = useState(false);
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const folderLabel = store.path
+    ? store.path.split(/[/\\]/).filter(Boolean).at(-1) ?? store.path
+    : null;
 
   useEffect(() => {
     void store.boot();
-    void indexClient.needsOnboarding().then((needed) => {
-      if (needed) setShowOnboarding(true);
+    void indexClient.needsOnboarding().then(async (needed) => {
+      if (!needed) return;
+      try {
+        const drives = await indexClient.listDrives();
+        if (Array.isArray(drives) && drives.length > 0) return;
+      } catch {
+        // Worker may still be starting.
+      }
+      setOnboardingNeeded(true);
     }).catch(() => undefined);
     const desktop = window.floodlightDesktop;
     if (!desktop) return;
@@ -80,12 +92,13 @@ export default function FileBrowser() {
   }, []);
 
   useEffect(() => {
-    if (showOnboarding) return;
+    if (onboardingNeeded && !store.path) return;
     return subscribeWebFolder((folder) => {
+      setOnboardingNeeded(false);
       void indexClient.ingestFolder(folder);
       void store.openPath(folder.path, folder.name);
     });
-  }, [showOnboarding, store]);
+  }, [onboardingNeeded, store, store.path]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -107,14 +120,33 @@ export default function FileBrowser() {
     return () => window.removeEventListener("keydown", onKey);
   }, [store]);
 
+  useEffect(() => {
+    const trimmed = inlineQuery.trim();
+    if (!trimmed) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const next = await indexClient.search(trimmed, {
+            limit: 60,
+            pathPrefix: store.path,
+          });
+          if (!cancelled) setSearchHits(next);
+        } catch {
+          if (!cancelled) setSearchHits([]);
+        }
+      })();
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [inlineQuery, store.path]);
+
   const visible = useMemo(() => {
-    const q = inlineQuery.trim().toLowerCase();
-    if (!q) return store.entries;
-    return store.entries.filter(
-      (e) =>
-        e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)
-    );
-  }, [inlineQuery, store.entries]);
+    if (inlineQuery.trim()) return searchHits.map(hitToEntry);
+    return store.entries;
+  }, [inlineQuery, searchHits, store.entries]);
 
   const crumbs = store.path ? crumbParts(store.path) : [];
 
@@ -287,8 +319,23 @@ export default function FileBrowser() {
                 value={inlineQuery}
                 onChange={(e) => setInlineQuery(e.target.value)}
                 placeholder={t("search.placeholder")}
-                className="h-8 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-8 text-[13px] outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900"
+                className="h-8 w-full rounded-lg border border-zinc-200 bg-white pr-[7.5rem] pl-8 text-[13px] outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900"
               />
+              {folderLabel ? (
+                <button
+                  type="button"
+                  onClick={() => store.clearFolder()}
+                  title={t("search.clearFolder")}
+                  className="absolute top-1/2 right-1 flex max-w-[7rem] -translate-y-1/2 items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                >
+                  <span className="truncate">{t("search.inFolder", { folder: folderLabel })}</span>
+                  <X size={10} className="shrink-0 opacity-70" />
+                </button>
+              ) : (
+                <span className="absolute top-1/2 right-2 -translate-y-1/2 text-[10px] text-zinc-400">
+                  {t("search.everywhere")}
+                </span>
+              )}
             </div>
             <div className="flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
               <button
@@ -314,10 +361,35 @@ export default function FileBrowser() {
             </div>
           </div>
 
-          {showOnboarding ? (
+          {store.error ? (
+            <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
+              <span>{t(store.error)}</span>
+              <button
+                type="button"
+                onClick={() => void store.pickFolder()}
+                className="shrink-0 font-medium underline"
+              >
+                {t("files.chooseFolder")}
+              </button>
+            </div>
+          ) : null}
+          {store.needsGrant ? (
+            <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[12px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+              <span>{t("files.grantAccess")}</span>
+              <button
+                type="button"
+                onClick={() => void store.pickFolder()}
+                className="shrink-0 font-medium underline"
+              >
+                {t("files.chooseFolder")}
+              </button>
+            </div>
+          ) : null}
+
+          {onboardingNeeded && !store.path ? (
             <OnboardingWizard
               onDone={() => {
-                setShowOnboarding(false);
+                setOnboardingNeeded(false);
                 void indexClient.listDrives().then((rows) => {
                   const drives = rows as DriveRow[];
                   const first = drives[0];
@@ -325,6 +397,26 @@ export default function FileBrowser() {
                 });
               }}
             />
+          ) : inlineQuery.trim() && visible.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
+              {t("search.noResults")}
+            </div>
+          ) : inlineQuery.trim() ? (
+            store.view === "grid" ? (
+              <Grid
+                entries={visible}
+                drives={index.drives}
+                onOpen={(e) => void store.openEntry(e)}
+              />
+            ) : (
+              <List
+                entries={visible}
+                drives={index.drives}
+                onOpen={(e) => void store.openEntry(e)}
+                locale={locale}
+                t={t}
+              />
+            )
           ) : !store.path ? (
             <EmptyState
               pickerOk={pickerOk}
@@ -380,6 +472,8 @@ export default function FileBrowser() {
               items={store.entries}
               autoFocus
               overlay
+              folderPath={store.path}
+              folderLabel={folderLabel}
               onEscape={() => store.setSearchOpen(false)}
               onOpen={(hit, loc) => {
                 store.setSearchOpen(false);
@@ -395,6 +489,20 @@ export default function FileBrowser() {
       ) : null}
     </div>
   );
+}
+
+function hitToEntry(hit: SearchHit): FileEntry {
+  const name = hit.name || hit.path.replace(/\\/g, "/").split("/").pop() || hit.path;
+  const dot = name.lastIndexOf(".");
+  return {
+    name,
+    path: hit.path,
+    isDirectory: hit.kind === "folder",
+    size: hit.size ?? 0,
+    mtime: hit.mtime ?? 0,
+    extension: dot > 0 ? name.slice(dot + 1).toLowerCase() : "",
+    kind: hit.kind,
+  };
 }
 
 function EmptyState({

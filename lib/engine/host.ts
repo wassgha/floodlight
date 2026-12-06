@@ -10,6 +10,7 @@ import { createEmbedder, type Embedder } from "./embedder";
 import { createNodeAdapter, type FsAdapter } from "./fs-access";
 import { Indexer } from "./indexer";
 import { fingerprint } from "./schema";
+import { listIndexedFolder, type ListedEntry } from "./list-path";
 import { hybridSearch } from "./search";
 import type {
   DriveProgress,
@@ -167,7 +168,10 @@ export class EngineHost {
       indexOnBattery,
       launchAtLogin,
       fingerprint: (await getMeta(db, "fingerprint")) ?? fingerprint(),
-      model: this.model,
+      model: {
+        ...this.model,
+        visual: this.embedder.ready && !this.embedder.mock,
+      },
       drives: progress,
       filesIndexed: Number(indexed.rows[0]?.n ?? 0),
       filesPending: Number(pending.rows[0]?.n ?? 0),
@@ -226,6 +230,11 @@ export class EngineHost {
   async search(options: SearchOptions): Promise<SearchHit[]> {
     await this.open();
     return hybridSearch(this.db!, this.embedder, options);
+  }
+
+  async listPath(dirPath: string): Promise<ListedEntry[]> {
+    await this.open();
+    return listIndexedFolder(this.db!, dirPath);
   }
 
   async onboard(input: {
@@ -291,7 +300,10 @@ export async function dispatchHost(
         kind: (p.kind as SearchOptions["kind"]) ?? null,
         limit: typeof p.limit === "number" ? p.limit : 40,
         driveId: typeof p.driveId === "number" ? p.driveId : null,
+        pathPrefix: typeof p.pathPrefix === "string" && p.pathPrefix ? p.pathPrefix : null,
       });
+    case "listPath":
+      return host.listPath(String(p.path ?? ""));
     case "listDrives":
       return host.listDrives();
     case "addDrive":

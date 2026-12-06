@@ -10,11 +10,17 @@ export interface PickedWebFolder {
 }
 
 type Listener = (folder: PickedWebFolder) => void;
+type FileResolver = (path: string) => Promise<File | null>;
 
 const listeners = new Set<Listener>();
 const fileMaps = new Map<string, Map<string, File>>();
 const previewUrls = new Map<string, string>();
 let input: HTMLInputElement | null = null;
+let fileResolver: FileResolver | null = null;
+
+export function setWebFileResolver(fn: FileResolver | null): void {
+  fileResolver = fn;
+}
 
 export function relativePathOf(file: File, root?: string): string {
   const raw =
@@ -32,6 +38,10 @@ export function relativePathsOf(files: File[] | undefined, root?: string): strin
 
 function relativePath(file: File): string {
   return relativePathOf(file);
+}
+
+function rootOf(path: string): string {
+  return path.split("/")[0] ?? path;
 }
 
 export function folderFromFiles(files: File[]): PickedWebFolder | null {
@@ -55,15 +65,25 @@ export function folderFromFiles(files: File[]): PickedWebFolder | null {
   return { path: name, name, files: withRel };
 }
 
+export function rememberFile(path: string, file: File): string {
+  const prev = previewUrls.get(path);
+  if (prev) URL.revokeObjectURL(prev);
+  const url = URL.createObjectURL(file);
+  previewUrls.set(path, url);
+  const root = rootOf(path);
+  const map = fileMaps.get(root) ?? new Map<string, File>();
+  const rel = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : file.name;
+  map.set(rel, file);
+  fileMaps.set(root, map);
+  return url;
+}
+
 export function rememberWebFolder(folder: PickedWebFolder): void {
   const map = fileMaps.get(folder.path) ?? new Map<string, File>();
   for (const file of folder.files) {
     const rel = relativePathOf(file, folder.path);
     map.set(rel, file);
-    const path = `${folder.path}/${rel}`;
-    const prev = previewUrls.get(path);
-    if (prev) URL.revokeObjectURL(prev);
-    previewUrls.set(path, URL.createObjectURL(file));
+    rememberFile(`${folder.path}/${rel}`, file);
   }
   fileMaps.set(folder.path, map);
 }
@@ -72,8 +92,27 @@ export function previewUrlFor(path: string): string | null {
   return previewUrls.get(path) ?? null;
 }
 
-export function openRememberedFile(path: string): boolean {
-  const url = previewUrlFor(path);
+export function rememberedFile(path: string): File | null {
+  const root = rootOf(path);
+  const map = fileMaps.get(root);
+  if (!map) return null;
+  if (map.has(path)) return map.get(path) ?? null;
+  const rel = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+  return map.get(rel) ?? null;
+}
+
+export async function resolvePreviewUrl(path: string): Promise<string | null> {
+  const existing = previewUrls.get(path);
+  if (existing) return existing;
+  const mapped = rememberedFile(path);
+  if (mapped) return rememberFile(path, mapped);
+  const file = await fileResolver?.(path);
+  if (file) return rememberFile(path, file);
+  return null;
+}
+
+export async function openRememberedFile(path: string): Promise<boolean> {
+  const url = await resolvePreviewUrl(path);
   if (!url || typeof window === "undefined") return false;
   window.open(url, "_blank", "noopener,noreferrer");
   return true;
@@ -172,13 +211,27 @@ export function openWebFolderPicker(): void {
   ensureFolderInput().click();
 }
 
+/**
+ * Chromium's File System Access picker refuses Desktop/Downloads/Documents
+ * ("contains system files"). webkitdirectory can open those folders.
+ * Cancel is detected via the input `cancel` event.
+ */
 export function pickWebFolder(): Promise<PickedWebFolder | null> {
   return new Promise((resolve) => {
-    const unsub = subscribeWebFolder((folder) => {
-      unsub();
+    const el = ensureFolderInput();
+    let settled = false;
+    const finish = (folder: PickedWebFolder | null) => {
+      if (settled) return;
+      settled = true;
+      listeners.delete(onFolder);
+      el.removeEventListener("cancel", onCancel);
       resolve(folder);
-    });
-    openWebFolderPicker();
+    };
+    const onFolder: Listener = (folder) => finish(folder);
+    const onCancel = () => finish(null);
+    listeners.add(onFolder);
+    el.addEventListener("cancel", onCancel);
+    el.click();
   });
 }
 

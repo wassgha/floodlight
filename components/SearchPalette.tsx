@@ -1,18 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
+import { ArrowUpRight, CornerDownLeft, Search, X } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import FilePreview from "./FilePreview";
 import { LogoGlyph } from "./LogoMark";
 import { formatBytes, kindLabelKey } from "@/lib/files/kinds";
 import { rankMatches } from "@/lib/search/match";
 import { indexClient } from "@/lib/index/client";
+import { useIndexStatus } from "@/lib/index/use-index";
 import { formatTime } from "@/lib/search/format";
 import { trackEvent } from "@/lib/telemetry";
-import type { SearchHit } from "@/lib/engine/types";
+import type { ModelProgress, SearchHit } from "@/lib/engine/types";
 import type { FileEntry } from "@/lib/files/types";
 import type { FileKind } from "@/lib/index/types";
+import type { Translate } from "@/lib/i18n";
 import { modifierSymbol } from "@/lib/keyboard";
 
 const GROUP_ORDER: FileKind[] = [
@@ -34,10 +36,18 @@ const GROUP_KEY: Record<string, "search.group.video" | "search.group.screenshots
   audio: "search.group.audio",
 };
 
+function searchHint(model: ModelProgress, t: Translate): string {
+  if (model.visual) return t("search.hintReady");
+  if (model.status === "ready") return t("search.hintName");
+  return t("search.hint");
+}
+
 export default function SearchPalette({
   items = [],
   overlay = false,
   autoFocus = false,
+  folderPath = null,
+  folderLabel = null,
   onOpen,
   onReveal,
   onEscape,
@@ -45,17 +55,23 @@ export default function SearchPalette({
   items?: FileEntry[];
   overlay?: boolean;
   autoFocus?: boolean;
+  folderPath?: string | null;
+  folderLabel?: string | null;
   onOpen: (hit: SearchHit | FileEntry, loc?: number | null) => void;
   onReveal?: (hit: SearchHit | FileEntry) => void;
   onEscape?: () => void;
 }) {
   const { t } = useI18n();
+  const index = useIndexStatus();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [ignoredFolder, setIgnoredFolder] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
+  const pathPrefix = folderPath && ignoredFolder !== folderPath ? folderPath : null;
+  const scopeLabel = pathPrefix ? folderLabel || folderPath : null;
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -72,12 +88,15 @@ export default function SearchPalette({
         setSearching(true);
         let next: SearchHit[] = [];
         try {
-          next = await indexClient.search(trimmed, { limit: 40 });
+          next = await indexClient.search(trimmed, {
+            limit: 40,
+            pathPrefix,
+          });
         } catch {
           next = [];
         }
         if (id !== requestId.current) return;
-        if (next.length === 0 && items.length > 0) {
+        if (next.length === 0 && items.length > 0 && pathPrefix) {
           next = rankMatches(items, trimmed, 40).map((h) => ({
             fileId: 0,
             path: h.item.path,
@@ -101,7 +120,7 @@ export default function SearchPalette({
       })();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [query, items]);
+  }, [query, items, pathPrefix]);
 
   const groups = useMemo(() => {
     const map = new Map<FileKind, SearchHit[]>();
@@ -186,6 +205,29 @@ export default function SearchPalette({
           }`}
           aria-label={t("common.search")}
         />
+        {scopeLabel ? (
+          <button
+            type="button"
+            onClick={() => setIgnoredFolder(folderPath)}
+            title={t("search.clearFolder")}
+            className={`mr-1 flex max-w-[10rem] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+              overlay
+                ? "bg-white/10 text-white/80 hover:bg-white/15"
+                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            }`}
+          >
+            <span className="truncate">{t("search.inFolder", { folder: scopeLabel })}</span>
+            <X size={11} className="shrink-0 opacity-70" />
+          </button>
+        ) : (
+          <span
+            className={`mr-2 shrink-0 text-[11px] ${
+              overlay ? "text-white/40" : "text-zinc-400"
+            }`}
+          >
+            {t("search.everywhere")}
+          </span>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1">
@@ -385,7 +427,7 @@ export default function SearchPalette({
             : "border-zinc-100 text-zinc-400 dark:border-zinc-800 dark:text-zinc-500"
         }`}
       >
-        <p className="truncate">{t("search.hint")}</p>
+        <p className="truncate">{searchHint(index.model, t)}</p>
         <p className="hidden shrink-0 items-center gap-3 sm:flex">
           <span className="inline-flex items-center gap-1">
             <CornerDownLeft size={11} /> {t("search.toOpen")}

@@ -7,6 +7,7 @@ import {
   type DirectoryHandleLike,
   type FsAdapter,
 } from "@/lib/engine/fs-access";
+import { indexedDbAvailable } from "@/lib/storage/idb-available";
 
 const handles = new Map<string, DirectoryHandleLike>();
 const fileMaps = new Map<string, Map<string, File>>();
@@ -82,15 +83,24 @@ function registerPayload(payload?: Record<string, unknown>): void {
   }
 }
 
-const host = new EngineHost({
-  mode: "idb",
-  dataDir: "idb://floodlight-index",
-  adapter,
-});
+let hostPromise: Promise<EngineHost> | null = null;
 
-host.onEvent((event) => {
-  postMessage({ type: "event", event });
-});
+async function getHost(): Promise<EngineHost> {
+  if (hostPromise) return hostPromise;
+  hostPromise = (async () => {
+    const persistent = await indexedDbAvailable();
+    const next = new EngineHost({
+      mode: persistent ? "idb" : "memory",
+      dataDir: persistent ? "idb://floodlight-index" : undefined,
+      adapter,
+    });
+    next.onEvent((event) => {
+      postMessage({ type: "event", event });
+    });
+    return next;
+  })();
+  return hostPromise;
+}
 
 self.onmessage = async (event: MessageEvent) => {
   const { id, type, payload } = event.data as {
@@ -100,7 +110,7 @@ self.onmessage = async (event: MessageEvent) => {
   };
   try {
     registerPayload(payload);
-    const result = await dispatchHost(host, type, payload);
+    const result = await dispatchHost(await getHost(), type, payload);
     postMessage({ id, ok: true, result });
   } catch (err) {
     postMessage({
