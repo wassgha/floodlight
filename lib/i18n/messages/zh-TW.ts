@@ -111,6 +111,7 @@ export const zhTW: Record<MessageKey, string> = {
   "index.resume": "Resume",
   "index.model": "Downloading the on-device model… {percent}%",
   "index.modelBusy": "Downloading the on-device model…",
+  "index.modelError": "Couldn’t load the on-device model. Name search still works.",
   "index.waiting": "Waiting for the model",
   "onboard.welcomeTitle": "Welcome to Floodlight",
   "onboard.welcomeBody": "Floodlight finds photos, PDFs, and moments in audio and video by what they contain — all on this device. Nothing leaves your computer except a one-time download of the search model.",

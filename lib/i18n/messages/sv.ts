@@ -112,6 +112,7 @@ export const sv: Record<MessageKey, string> = {
   "index.resume": "Återuppta",
   "index.model": "Hämtar den lokala modellen… {percent}%",
   "index.modelBusy": "Hämtar den lokala modellen…",
+  "index.modelError": "Kunde inte läsa in den lokala modellen. Namnsökning fungerar fortfarande.",
   "index.waiting": "Väntar på modellen",
   "onboard.welcomeTitle": "Välkommen till Floodlight",
   "onboard.welcomeBody": "Floodlight hittar foton, PDF:er och ögonblick i ljud och video efter vad de innehåller — allt på den här enheten. Ingenting lämnar din dator förutom en engångshämtning av sökmodellen.",

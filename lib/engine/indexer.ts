@@ -79,7 +79,23 @@ export class Indexer {
         batch.push(first);
         i += 1;
       }
-      await Promise.all(batch.map((file) => this.indexOne(file)));
+      await Promise.all(
+        batch.map(async (file) => {
+          try {
+            await this.indexOne(file);
+          } catch (err) {
+            console.warn("[floodlight] index failed", file.path, err);
+            try {
+              await this.db.query(
+                `UPDATE files SET state = 'failed', detail = $1 WHERE id = $2`,
+                [pgText(err instanceof Error ? err.message : String(err)), file.id]
+              );
+            } catch {
+              // Keep crawling even if the error row cannot be written.
+            }
+          }
+        })
+      );
       done += batch.length;
       const elapsed = (Date.now() - started) / 1000;
       const rate = done / Math.max(elapsed, 0.2);
@@ -261,8 +277,8 @@ export class Indexer {
             seg.modality,
             seg.loc,
             seg.locEnd,
-            seg.excerpt,
-            seg.body,
+            pgText(seg.excerpt),
+            pgText(seg.body),
             embedding,
           ]
         );
@@ -272,7 +288,7 @@ export class Indexer {
          WHERE id = $4`,
         [
           extracted.state,
-          extracted.detail,
+          pgText(extracted.detail),
           JSON.stringify(extracted.info),
           file.id,
         ]
@@ -283,4 +299,10 @@ export class Indexer {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** PGlite rejects NUL bytes in text columns (`invalid byte sequence for encoding "UTF8": 0x00`). */
+function pgText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return value.replace(/\0/g, "");
 }

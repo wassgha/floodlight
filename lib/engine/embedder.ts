@@ -136,26 +136,35 @@ export class GemmaEmbedder implements Embedder {
       await this.inner.load(onProgress);
       return;
     }
+    let report = true;
     try {
       await configureTransformersEnv();
       const { ModelManager } = await import("weightlift");
       const { transformersModel } = await import("weightlift/transformers");
       const { pipeline } = await import("@huggingface/transformers");
       const nodeLike = typeof process !== "undefined" && !!process.versions?.node;
+      // Node's transformers build has no "wasm" device (cpu / coreml / webgpu
+      // only). Forcing wasm is what froze the Hub download at ~4% and then
+      // fell back to name embeddings.
+      const nodeDevice = "cpu" as const;
       const models = new ModelManager({
         models: {
           gemma: transformersModel({
             pipeline,
             task: "feature-extraction",
             modelId: MODEL_ID,
-            dtype: { webgpu: MODEL_DTYPE, wasm: "q8" },
-            // utilityProcess has no working WebGPU; probing it stalls the load.
+            dtype: {
+              webgpu: MODEL_DTYPE,
+              wasm: "q8",
+              cpu: "q8",
+              coreml: "q8",
+            } as { webgpu?: unknown; wasm?: unknown },
             ...(nodeLike
               ? {
                   webgpuFallback: false,
                   devicePolicy: {
                     forceWasm: true,
-                    pickDevice: async () => "wasm" as const,
+                    pickDevice: async () => nodeDevice as unknown as "wasm",
                     preferWasm() {},
                   },
                 }
@@ -165,6 +174,7 @@ export class GemmaEmbedder implements Embedder {
       });
       let lastLog = -1;
       models.subscribe((snap) => {
+        if (!report) return;
         const rec = snap.models.gemma;
         if (!rec) return;
         const files = rec.files ?? {};
@@ -214,6 +224,7 @@ export class GemmaEmbedder implements Embedder {
         });
       });
       this.textModel = await models.load("gemma");
+      report = false;
       this.inner = this;
       this.mock = false;
       this.ready = true;
@@ -225,6 +236,7 @@ export class GemmaEmbedder implements Embedder {
         visual: true,
       });
     } catch (err) {
+      report = false;
       console.warn(
         "EmbeddingGemma 2 unavailable; using on-device name embeddings.",
         err

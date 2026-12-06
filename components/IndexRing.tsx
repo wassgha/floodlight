@@ -18,6 +18,7 @@ export function isModelDownloading(status: {
 }): boolean {
   const model = status.model;
   if (!model) return false;
+  if (model.status === "error" || model.status === "ready") return false;
   return (
     model.status === "downloading" ||
     (model.status === "idle" && (model.percent ?? 0) === 0 && (status.filesPending ?? 0) > 0)
