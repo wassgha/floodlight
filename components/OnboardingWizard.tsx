@@ -42,6 +42,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
   const displayPath = useDisplayPath();
   const [step, setStep] = useState<1 | 2>(1);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const revealPath = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -63,6 +64,7 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
     } catch {
       // A granted folder can still be indexed if its preview is unavailable.
     }
+    revealPath.current = path;
     setCandidates((list) => [
       ...list.filter((c) => c.path !== path),
       { path, label, files, special, counts, selected: true },
@@ -174,7 +176,12 @@ export default function OnboardingWizard({ onDone, standalone = false }: { onDon
                 );
                 if (!c) return null;
                 return (
-                <li key={c.path} data-testid="onboard-candidate">
+                <li key={c.path} data-testid="onboard-candidate" ref={(row) => {
+                  if (row && revealPath.current === c.path) {
+                    revealPath.current = null;
+                    row.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+                  }
+                }}>
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
                     <input
                       type="checkbox"

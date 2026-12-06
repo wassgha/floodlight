@@ -48,6 +48,14 @@ const LOCATION_KEYS: Record<SpecialFolder, "files.home" | "files.desktop" | "fil
   music: "files.music",
 };
 
+const WEB_ONBOARDING_KEY = "floodlight.onboarding";
+
+function rememberWebOnboarding(needed: boolean) {
+  try {
+    localStorage.setItem(WEB_ONBOARDING_KEY, needed ? "pending" : "complete");
+  } catch { /* The index still records completion when storage is unavailable. */ }
+}
+
 const WEB_PRESETS = [
   ["desktop", "Desktop"], ["documents", "Documents"], ["downloads", "Downloads"],
   ["pictures", "Pictures"], ["videos", "Movies"], ["music", "Music"],
@@ -62,6 +70,7 @@ export default function FileBrowser() {
   const store = useAppStore();
   const pickerOk = canPickFolder();
   const index = useIndexStatus();
+  const completedWebOnboarding = useRef(false);
   const [onboardingNeeded, setOnboardingNeeded] = useState(false);
   const [webFavorites, setWebFavorites] = useState<string[]>(() => {
     if (isElectron || typeof window === "undefined") return [];
@@ -125,6 +134,21 @@ export default function FileBrowser() {
       if (command.type === "onboard-done") finishOnboard();
     });
     let cancelled = false;
+    let checked = false;
+    if (!desktop) {
+      // Read the cheap startup hint before waiting for the search worker.
+      // Existing installations without a hint migrate from the engine below.
+      void (async () => {
+        try {
+          const hint = localStorage.getItem(WEB_ONBOARDING_KEY);
+          const fresh = hint === null && typeof indexedDB.databases === "function" &&
+            (await indexedDB.databases()).every((db) => db.name === "floodlight-idb-probe");
+          if ((hint === "pending" || fresh) && !cancelled && !checked && !completedWebOnboarding.current) {
+            setOnboardingNeeded(true);
+          }
+        } catch { /* Use the engine check below. */ }
+      })();
+    }
     void (async () => {
       let needed = false;
       for (let i = 0; i < 25; i++) {
@@ -139,7 +163,12 @@ export default function FileBrowser() {
           }
         }
       }
-      if (cancelled || finishedHere) return;
+      checked = true;
+      if (cancelled || finishedHere || completedWebOnboarding.current) return;
+      if (!desktop) {
+        rememberWebOnboarding(needed);
+        setOnboardingNeeded(needed);
+      }
       if (needed) {
         setOnboardingNeeded(true);
         await store.boot({ openFolder: false });
@@ -463,7 +492,10 @@ export default function FileBrowser() {
       {onboardingNeeded && !isElectron && (
         <OnboardingWizard
           onDone={() => {
+            completedWebOnboarding.current = true;
+            rememberWebOnboarding(false);
             setOnboardingNeeded(false);
+            void store.boot({ openFolder: false });
             void indexClient.listDrives().then((rows) => {
               const drives = rows as DriveRow[];
               const first = drives[0];
