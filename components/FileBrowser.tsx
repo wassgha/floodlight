@@ -9,6 +9,7 @@ import {
   Grid2x2,
   List as ListIcon,
   Search,
+  Star,
   X,
 } from "lucide-react";
 import DesktopAppBanner from "./DesktopAppBanner";
@@ -172,6 +173,8 @@ export default function FileBrowser() {
 
   const visible = store.entries;
   const crumbs = path ? folderBreadcrumbs(path, store.volumeName) : [];
+  const isFavorite = path !== null && webFavorites.includes(path);
+  const favoriteLabel = t(isFavorite ? "files.removeFavorite" : "files.addFavorite");
   const findPreset = (folder: string) => WEB_PRESETS.find(([id, name]) =>
     folder === name || folder === t(LOCATION_KEYS[id]) || (id === "videos" && folder === "Videos"));
   const favorites = isElectron
@@ -307,20 +310,6 @@ export default function FileBrowser() {
                   <SidebarFolder key={loc.id} label={loc.label} selected={path === loc.path}
                     onClick={() => void openPath(loc.path, loc.label)} />
                 ))}
-                {store.ready && !isElectron && !(path && findPreset(path)) && (
-                  <button type="button" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                    onClick={async () => {
-                      if (path) return toggleFavorite(path);
-                      const picked = await getFileSource()?.pickFolder();
-                      if (picked?.ok) {
-                        if (!webFavorites.includes(picked.path)) toggleFavorite(picked.path);
-                        await openPath(picked.path, picked.name);
-                      }
-                    }}>
-                    {path && webFavorites.includes(path) ? <X size={15} /> : <Plus size={15} />}
-                    {t(path && webFavorites.includes(path) ? "files.removeFavorite" : "files.addFavorite")}
-                  </button>
-                )}
               </div>
             </section>
             <section>
@@ -364,6 +353,20 @@ export default function FileBrowser() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-end gap-2 border-b border-zinc-200/70 px-4 py-2 dark:border-zinc-800">
+            {store.ready && !isElectron && !(path && findPreset(path)) && (
+              <button type="button" title={favoriteLabel} aria-label={favoriteLabel} aria-pressed={isFavorite}
+                className="flex size-8 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                onClick={async () => {
+                  if (path) return toggleFavorite(path);
+                  const picked = await getFileSource()?.pickFolder();
+                  if (picked?.ok) {
+                    if (!webFavorites.includes(picked.path)) toggleFavorite(picked.path);
+                    await openPath(picked.path, picked.name);
+                  }
+                }}>
+                <Star size={16} fill={isFavorite ? "currentColor" : "none"} aria-hidden="true" />
+              </button>
+            )}
             <div className="flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
               <button
                 type="button"
